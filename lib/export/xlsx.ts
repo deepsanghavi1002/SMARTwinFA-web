@@ -102,14 +102,16 @@ const S_TOTAL_LABEL = 6;
 const S_NUMBER = 7; // + decimals (0..4)
 const S_TOTAL = 12; // + decimals (0..4)
 
-/** A row style's own cell formats, after the fixed ones: one per fill / weight / kind of cell. */
-type ExtraXf = { fill: string; bold: boolean; kind: "text" | "date" | number };
+/** A row style's or coloured cell's own formats, after the fixed ones: one per fill / weight / kind of cell / text colour. */
+type ExtraXf = { fill: string; bold: boolean; kind: "text" | "date" | number; ink?: string };
 
 function stylesXml(extras: readonly ExtraXf[] = []): string {
   const fills = [...new Set(extras.map((extra) => extra.fill).filter((fill) => fill !== ""))];
   const fillId = (fill: string) => (fill === "" ? 0 : 4 + fills.indexOf(fill));
-  const extraXfs = extras.map(({ fill, bold, kind }) => {
-    const font = bold ? 1 : 0;
+  // A text colour needs a font of its own, numbered after the fixed 4.
+  const inkFonts = [...new Set(extras.filter((extra) => extra.ink).map((extra) => `${extra.bold ? 1 : 0}|${extra.ink}`))];
+  const extraXfs = extras.map(({ fill, bold, kind, ink }) => {
+    const font = ink ? 4 + inkFonts.indexOf(`${bold ? 1 : 0}|${ink}`) : bold ? 1 : 0;
     if (kind === "text") return `<xf numFmtId="49" fontId="${font}" fillId="${fillId(fill)}" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>`;
     if (kind === "date") return `<xf numFmtId="169" fontId="${font}" fillId="${fillId(fill)}" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>`;
     return `<xf numFmtId="${164 + kind}" fontId="${font}" fillId="${fillId(fill)}" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>`;
@@ -119,7 +121,7 @@ function stylesXml(extras: readonly ExtraXf[] = []): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="6">${formats}<numFmt numFmtId="169" formatCode="dd/mm/yyyy"/></numFmts>
-<fonts count="4"><font><sz val="10"/><name val="Calibri"/></font><font><b/><sz val="10"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF3D5A80"/><name val="Calibri"/></font></fonts>
+<fonts count="${4 + inkFonts.length}"><font><sz val="10"/><name val="Calibri"/></font><font><b/><sz val="10"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF3D5A80"/><name val="Calibri"/></font>${inkFonts.map((key) => { const [bold, ink] = key.split("|"); return `<font>${bold === "1" ? "<b/>" : ""}<sz val="10"/><color rgb="FF${ink}"/><name val="Calibri"/></font>`; }).join("")}</fonts>
 <fills count="${4 + fills.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFB9D7F7"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/><bgColor indexed="64"/></patternFill></fill>${fills.map((fill) => `<fill><patternFill patternType="solid"><fgColor rgb="FF${fill}"/><bgColor indexed="64"/></patternFill></fill>`).join("")}</fills>
 <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FF9FB6D4"/></left><right style="thin"><color rgb="FF9FB6D4"/></right><top style="thin"><color rgb="FF9FB6D4"/></top><bottom style="thin"><color rgb="FF9FB6D4"/></bottom><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
@@ -212,10 +214,10 @@ export function xlsx(table: ExportTable, sheetName = "Master"): Uint8Array {
   // Styled rows (a report's headings and subtotals) get formats of their own, numbered after the fixed 17.
   const extras: ExtraXf[] = [];
   const extraIndex = new Map<string, number>();
-  const styledXf = (fill: string, bold: boolean, kind: ExtraXf["kind"]) => {
-    const key = `${fill}|${bold}|${kind}`;
+  const styledXf = (fill: string, bold: boolean, kind: ExtraXf["kind"], ink = "") => {
+    const key = `${fill}|${bold}|${kind}|${ink}`;
     let at = extraIndex.get(key);
-    if (at === undefined) { at = 17 + extras.length; extras.push({ fill, bold, kind }); extraIndex.set(key, at); }
+    if (at === undefined) { at = 17 + extras.length; extras.push({ fill, bold, kind, ink }); extraIndex.set(key, at); }
     return at;
   };
   table.rows.forEach((values, offset) => {
@@ -224,7 +226,8 @@ export function xlsx(table: ExportTable, sheetName = "Master"): Uint8Array {
     const fill = (rowStyle?.fill ?? "").replace(/^#/, "").toUpperCase();
     rows.push(`<row r="${r}">${table.columns.map((column, index) => {
       const kind: ExtraXf["kind"] = column.kind === "number" ? places(column.decimals) : column.kind === "date" ? "date" : "text";
-      const style = rowStyle && (fill !== "" || rowStyle.bold) ? styledXf(/^[0-9A-F]{6}$/.test(fill) ? fill : "", Boolean(rowStyle.bold), kind)
+      const ink = table.textColours?.[offset]?.[index] ?? "";
+      const style = ink !== "" || (rowStyle && (fill !== "" || rowStyle.bold)) ? styledXf(/^[0-9A-F]{6}$/.test(fill) ? fill : "", Boolean(rowStyle?.bold), kind, ink)
         : column.kind === "number" ? S_NUMBER + places(column.decimals) : column.kind === "date" ? S_DATE : S_TEXT;
       return cellXml(`${columnLetter(index + 1)}${r}`, values[index] ?? null, style, table.formulas?.[offset]?.[index]);
     }).join("")}</row>`);

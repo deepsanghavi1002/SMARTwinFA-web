@@ -8,6 +8,8 @@ import { pgFragment, ReportRefusal } from "./generate";
 import { cashBookColumns, dayBefore, ddMmYyyy, dropColumn, tableFromFields, formatPeriod, maxOf, pushAll, groupOrderTail, insertFirst, MONTH_NAMES, requireWhere, sortRows, tableFromResult, textKey, unknownFormat, withEntryAddon } from "./library";
 import { registerSlabBook, registerSlabs, challanFrom, orderPendingFrom, orderPendingWhere, pendingChallanFrom, stockVoucher, invalidGst, gstrTaxMismatch, documentUpload, gstFormSummary, gstr3b, gstr1, gstr2, bookwise, checklistDaybook, checklistInvoice, dailyTransaction, fundFlow, interestCalculation, target, taxSummary, tdsReport, topReports, dropAnalysis, salesAnalysis, partySummary, nonFunction, partyBillPdf, physicalStock, cashBookFrom, cashBookOpening, monthlyClosingStock, partyStock, stockMovement, stockSummary } from "./reportStandard";
 import { money, num, runReportSql, runReportSqlHashed } from "./run";
+import { deviationPercent, monthsInPeriod, monthsList, periodBudget } from "./planning";
+import { BUDGET_EXPENSE_CHOICE, BUDGET_EXPENSE_SCHEDULES } from "./setup";
 import { trialBalanceFormats } from "./trialBalanceFormats";
 import { salesExpenseTable } from "./salesExpense";
 import type { SalesExpenseAmount } from "./salesExpense";
@@ -799,40 +801,116 @@ async function ledgerSpecialSummary(loader: Loader, plan: ReportPlan, where: str
 // 42: BUDGET (SP_FRT_RPT_BUDGET)
 // ======================================================================================
 //
-// Each account of the chosen book (debtors: the sales books 8 and 16; creditors: purchases 13 and
-// 11) with what it did in the period (quantity, and the amount the way its side counts it),
-// the budget kept on the account master and the variance (actual less budget). Accounts with a
-// budget and nothing in the period come in too, so their budget shows unused. "Print Greater Than
-// Budget Only" keeps the accounts with something done and over budget.
+// Each account of the "Budget For" choice with what it did in the period, the yearly budget kept on the account master, the budget for
+// the period (a twelfth of the yearly one for each month the dates touch) and the variance (actual less the period's budget). Accounts
+// with a budget and nothing in the period come in too, so their budget shows unused. "Print Greater Than Budget Only" keeps the
+// accounts that have a budget and are over the period's one. The desktop compares with the whole yearly budget whatever the dates.
+//  - Debtors: the sales books 8 and 16; creditors: purchases 13 and 11 (quantity, and the amount the way its side counts it).
+//  - Expense (web only): the general ledger accounts of Balance Sheet codes 01 to 04; the amount is debits less credits of posted
+//    vouchers (an income account therefore reads negative). No quantity.
+// Format "Month Wise" (web only): the same accounts and amounts a month a column, each followed by how far that month is above or
+// below the monthly budget, in per cent (blank without a budget, and for months not yet begun).
 //
-// Where the desktop's SQL fails the web does what it meant: with no account ticked the procedure
-// had no list of accounts for the unused budgets (its SQL reads "code in "), so here every account
-// of the book with a budget is used.
+// Where the desktop's SQL fails the web does what it meant: with no account ticked the procedure had no list of accounts for the unused
+// budgets (its SQL reads "code in "), so here every account of the choice with a budget is used.
+
+/** The chosen accounts' vouchers of the period: the SQL's own parts, so the list and the months count alike. */
+function budgetSource(plan: ReportPlan) {
+  const { call } = plan;
+  const db = call.database;
+  const expense = call.fcValue === BUDGET_EXPENSE_CHOICE.book;
+  const debtors = call.fcValue === 2;
+  const period = `'${desktopDate(call.from)}' AND '${desktopDate(call.upto)}'`;
+  const ticked = call.selectKey[4] !== "" ? `ac.code in ${call.selectKey[4]}` : "";
+  const schedules = `ac.bs_id in (select bs.bs_key from ${db}BALSHEET bs where left(bs.bs_code, 2) in ${BUDGET_EXPENSE_SCHEDULES})`;
+  // Every account of the choice (the ticked ones, when any are).
+  const accounts = expense ? `ac.book = 1 and ${schedules}${ticked ? ` and ${ticked}` : ""}` : ticked || `ac.book = ${Number(call.fcValue)}`;
+  if (expense) {
+    return {
+      accounts,
+      amount: "coalesce(sum(case when lp.post_dbcode = 1 then lp.post_amt::numeric else lp.post_amt::numeric * -1 end), 0)",
+      quantity: `null::numeric as "Quantity"`,
+      group: "ac.name, ac.code, ac.budget",
+      from: ` from ${db}LEDGER_POST lp join ${db}LEDGER led on led.led_key = lp.led_id join ${db}ACCOUNT ac on ac.code = lp.post_code`
+        + ` where ${accounts} and ac.a_pos <> 'D' and led.doc_pos <> 'D' and led.doc_posting = 'P' and led.doc_date between ${period}`,
+    };
+  }
+  const where = call.where.split("|sys.yearid|").join(call.yearId);
+  return {
+    accounts,
+    amount: `coalesce(sum(case when led.ac_dbcode = ${debtors ? "1" : "2"} then led.amount::numeric else led.amount::numeric*-1 end),0)`,
+    quantity: `(select CAST(SUM(case when stock_nat='A' then quantity${debtors ? "*-1" : ""} else quantity${debtors ? "" : "*-1"} end) AS NUMERIC(20,0)) from ${db}prod_ledger where code=led.code and il_pos='A' and il_date between ${period}) as "Quantity"`,
+    group: "ac.name,ac.code,led.code,ac.budget",
+    from: ` from ${db}LEDGER led left join ${db}ACCOUNT ac on ac.code=led.code ${where} and (led.doc_date between ${period}) and ${debtors ? "(led.book=8 or led.book=16)" : "(led.book=13 or led.book=11)"}`,
+  };
+}
+
+/** The accounts of the choice that carry a budget (those with nothing in the period are added to the list). */
+const budgeted = (loader: Loader, plan: ReportPlan, accounts: string) => runReportSql(loader, `select ac.name, ac.code, ac.budget::numeric as budget from ${plan.call.database}ACCOUNT ac where ${accounts} and ac.budget::numeric <> 0 and ac.a_pos <> 'D'`);
 
 async function budget(loader: Loader, plan: ReportPlan): Promise<ResultTable> {
   const { call } = plan;
-  const db = call.database;
-  const debtors = call.fcValue === 2;
-  const day = (date: Date) => `'${desktopDate(date)}'`;
-  const period = `${day(call.from)} AND ${day(call.upto)}`;
-  const where = call.where.split("|sys.yearid|").join(call.yearId);
-  const sign = debtors ? "1" : "2";
-  const quantity = `(select CAST(SUM(case when stock_nat='A' then quantity${debtors ? "*-1" : ""} else quantity${debtors ? "" : "*-1"} end) AS NUMERIC(20,0)) from ${db}prod_ledger where code=led.code and il_pos='A' and il_date between ${period}) as "Quantity"`;
-  const sql = `select ac.name as "name",ac.code as "AC_CODE",${quantity},coalesce(sum(case when led.ac_dbcode = ${sign} then led.amount::numeric else led.amount::numeric*-1 end),0) as "ACT_AMOUNT",coalesce(ac.budget::numeric,0) as "budget",CAST(0.00 AS NUMERIC(20,2)) AS "VARIANCE"`
-    + ` from ${db}LEDGER led left join ${db}ACCOUNT ac on ac.code=led.code ${where} and (led.doc_date between ${period}) and ${debtors ? "(led.book=8 or led.book=16)" : "(led.book=13 or led.book=11)"} group by ac.name,ac.code,led.code,ac.budget order by ac.name`;
+  if (call.formating === "MONTH_WISE") return budgetMonths(loader, plan);
+  const source = budgetSource(plan);
+  const sql = `select ac.name as "name",ac.code as "AC_CODE",${source.quantity},${source.amount} as "ACT_AMOUNT",coalesce(ac.budget::numeric,0) as "YEARLY_BUDGET",coalesce(ac.budget::numeric,0) as "budget",CAST(0.00 AS NUMERIC(20,2)) AS "VARIANCE"`
+    + `${source.from} group by ${source.group} order by ac.name`;
   const table = tableFromResult(await runReportSql(loader, pgFragment(sql, plan, loader.session.companySchema)));
-  for (const column of ["ACT_AMOUNT", "budget", "VARIANCE"]) table.setKind(column, "decimal");
+  for (const column of ["ACT_AMOUNT", "YEARLY_BUDGET", "budget", "VARIANCE"]) table.setKind(column, "decimal");
 
   // Budgeted accounts with nothing in the period.
-  const known = call.selectKey[4] !== "" ? `ac.code in ${call.selectKey[4]}` : `ac.book = ${Number(call.fcValue)}`;
-  const unused = await runReportSql(loader, `select ac.name, ac.code, ac.budget::numeric as budget from ${db}ACCOUNT ac where ${known} and ac.budget::numeric <> 0 and ac.a_pos <> 'D'`);
+  const unused = await budgeted(loader, plan, source.accounts);
   const have = new Set(table.rows.map((row) => String(row.AC_CODE)));
   for (const account of unused.rows) {
     if (have.has(String(account.code))) continue;
-    table.insert({ name: account.name, AC_CODE: account.code, ACT_AMOUNT: 0, budget: num(account.budget), VARIANCE: 0 });
+    table.insert({ name: account.name, AC_CODE: account.code, ACT_AMOUNT: 0, YEARLY_BUDGET: num(account.budget), budget: num(account.budget), VARIANCE: 0 });
   }
-  for (const row of table.rows) row.VARIANCE = money(num(row.ACT_AMOUNT) - num(row.budget));
-  if (call.checkQuery.includes("CHK_ODBUDGET,")) table.rows = table.rows.filter((row) => !(num(row.ACT_AMOUNT) === 0 || num(row.VARIANCE) < 0));
+  const months = monthsInPeriod(call.from, call.upto);
+  for (const row of table.rows) {
+    row.budget = periodBudget(num(row.YEARLY_BUDGET), months);
+    row.VARIANCE = money(num(row.ACT_AMOUNT) - num(row.budget));
+  }
+  if (call.checkQuery.includes("CHK_ODBUDGET,")) table.rows = table.rows.filter((row) => num(row.budget) > 0 && num(row.VARIANCE) > 0);
+  sortRows(table, [(row) => textKey(row.name)]);
+  return table;
+}
+
+async function budgetMonths(loader: Loader, plan: ReportPlan): Promise<ResultTable> {
+  const { call } = plan;
+  const source = budgetSource(plan);
+  const sql = `select ac.name as "name", ac.code as "code", coalesce(ac.budget::numeric, 0) as "budget", to_char(led.doc_date, 'YYYY-MM') as "mon", ${source.amount} as "amount"`
+    + `${source.from} group by ${source.group}, to_char(led.doc_date, 'YYYY-MM')`;
+  const posted = await runReportSql(loader, pgFragment(sql, plan, loader.session.companySchema));
+
+  const accounts = new Map<string, { name: unknown; code: unknown; yearly: number }>();
+  const actual = new Map<string, number>();
+  for (const row of posted.rows) {
+    accounts.set(String(row.code), { name: row.name, code: row.code, yearly: num(row.budget) });
+    actual.set(`${row.code}|${row.mon}`, num(row.amount));
+  }
+  for (const row of (await budgeted(loader, plan, source.accounts)).rows) accounts.set(String(row.code), { name: row.name, code: row.code, yearly: num(row.budget) });
+
+  const months = monthsList(call.from, call.upto);
+  const today = new Date();
+  const begun = months.filter((month) => month.start <= today).length;
+  const table = tableFromResult(await runReportSql(loader, `select ''::text as "name", 0 as "AC_CODE", 0.00::numeric(20,2) as "YEARLY_BUDGET", 0.00::numeric(20,2) as "MONTHLY_BUDGET"`
+    + months.map((month) => `, 0.00::numeric(20,2) as "${month.name}", 0.00::numeric(20,2) as "${month.name}_%"`).join("") + " where false"));
+  for (const column of ["YEARLY_BUDGET", "MONTHLY_BUDGET", ...months.flatMap((month) => [month.name, `${month.name}_%`])]) table.setKind(column, "decimal");
+
+  const overOnly = call.checkQuery.includes("CHK_ODBUDGET,");
+  for (const [code, account] of accounts) {
+    const monthly = periodBudget(account.yearly, 1);
+    const values: Record<string, unknown> = { name: account.name, AC_CODE: account.code, YEARLY_BUDGET: account.yearly, MONTHLY_BUDGET: monthly };
+    let done = 0;
+    for (const month of months) {
+      const amount = money(actual.get(`${code}|${month.key}`) ?? 0);
+      done += amount;
+      values[month.name] = amount;
+      values[`${month.name}_%`] = month.start <= today ? deviationPercent(amount, monthly) : null;
+    }
+    // Print Greater Than Budget Only: more than the budget of the months begun.
+    if (overOnly && !(monthly > 0 && done > periodBudget(account.yearly, begun))) continue;
+    table.insert(values);
+  }
   sortRows(table, [(row) => textKey(row.name)]);
   return table;
 }

@@ -5,7 +5,7 @@ import { ResultTable } from "./call";
 import { desktopDate, sqlLen, sqlServerCompare } from "./formula";
 import type { ReportPlan } from "./generate";
 import { ReportRefusal } from "./refusal";
-import { budgetUse, planCash } from "./planning";
+import { budgetUse, monthsInPeriod, periodBudget, planCash } from "./planning";
 import type { BudgetUse, CashPlanning } from "./planning";
 import { isNumberField, money, num, runReportSql } from "./run";
 
@@ -326,5 +326,6 @@ export async function readBudgetUse(loader: Loader, plan: ReportPlan): Promise<B
   const actuals = new Map((await runReportSql(loader, `SELECT led.code, SUM(CASE WHEN ac.book = 2 THEN (CASE WHEN led.ac_dbcode = 1 THEN led.amount::numeric ELSE -led.amount::numeric END) ELSE (CASE WHEN led.ac_dbcode = 2 THEN led.amount::numeric ELSE -led.amount::numeric END) END) AS actual`
     + ` FROM ${db}ledger led JOIN ${db}account ac ON ac.code = led.code WHERE led.code = ANY($1::int[]) AND led.doc_pos <> 'D' AND led.doc_date BETWEEN ${day(call.from)} AND ${day(call.upto)}`
     + ` AND ((ac.book = 2 AND led.book IN (8, 16)) OR (ac.book = 3 AND led.book IN (13, 11))) GROUP BY led.code`, [accounts.map((account) => Number(account.code))])).rows.map((row) => [Number(row.code), num(row.actual)]));
-  return accounts.map((account) => budgetUse({ code: Number(account.code), name: toText(account.name), book: Number(account.book), budget: num(account.budget), actual: actuals.get(Number(account.code)) ?? 0 }));
+  const months = monthsInPeriod(call.from, call.upto);
+  return accounts.map((account) => budgetUse({ code: Number(account.code), name: toText(account.name), book: Number(account.book), yearly: num(account.budget), months, budget: periodBudget(num(account.budget), months), actual: actuals.get(Number(account.code)) ?? 0 }));
 }

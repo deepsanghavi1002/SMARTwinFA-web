@@ -11,6 +11,9 @@ import type { OutputColumn, OutputRow, ReportOutput } from "./types.ts";
 /** A colour as RRGGBB; "" when it is not a plain hex colour. */
 const plainHex = (colour: string) => (/^#?[0-9a-f]{6}$/i.test(colour) ? colour.replace(/^#/, "").toUpperCase() : "");
 
+/** A row's text colours as RRGGBB (OutputRow.textColours names them as the screen does). */
+const INKS: Readonly<Record<string, string>> = { Blue: "0000FF", Red: "FF0000" };
+
 export function rowKindOf(output: Pick<ReportOutput, "headingColours">, row: OutputRow): RowKind {
   if (row.kind === "total" || (row.kind === "data" && row.rowType === "FT")) return "total";
   if (row.kind === "subtotal") return "subtotal";
@@ -55,12 +58,14 @@ export function reportExportTable({ output, columns, rows, widthOf, company, tit
     if (!look.background && !look.bold) return null;
     return { fill: look.background ? plainHex(look.background) : undefined, bold: look.bold };
   };
-  return exportTableFrom(
+  const inks = rows.map((row) => (row.textColours ? columns.map((column) => INKS[row.textColours?.[column.key] ?? ""] ?? null) : null));
+  const table = exportTableFrom(
     { company, title, titleRight: output.dateLine, footerCenter: `${entries} entries`, footerNote },
     columns.map((column) => ({ caption: column.caption, kind: column.kind, decimals: column.decimals, align: column.align === "R" ? "right" : column.align === "C" ? "center" : "left", width: widthOf(column), summed: false })),
     rows.map((row) => columns.map((column) => (row.values[column.key] ?? "").replace(/,/g, column.kind === "number" ? "" : ","))),
     rows.map(styleOf),
   );
+  return inks.some(Boolean) ? { ...table, textColours: inks } : table;
 }
 
 /** The width the grid first gives a column (the desktop's widths are for a smaller font). */

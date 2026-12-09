@@ -319,6 +319,9 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
     columns.push(base);
   }
 
+  // Budget (42): the setup's BUDGET column now holds the period's share of the yearly budget.
+  if (reportKey === 42) for (const column of columns) if (column.name.toUpperCase() === "BUDGET") { column.caption = "PERIOD BUDGET"; column.width = Math.max(column.width, 130); }
+
   // A column named |IGST|_TOTAL_TAX is an up-heading and a heading on the desktop; here one caption without the bars (Yearly Tax Summary).
   for (const column of columns) column.caption = column.caption.replace(/\|/g, "").replace(/\s+/g, " ").trim();
 
@@ -584,6 +587,16 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
       }
     }
     const cellColours = Object.keys(colours).length > 0 ? colours : undefined;
+    // Budget (42), Month Wise: a month's % above its budget is blue, below it red.
+    const inks: Record<string, string> = {};
+    if (reportKey === 42 && !node) {
+      for (const column of shown) {
+        if (!column.name.endsWith("_%")) continue;
+        const percent = num(entry.values[column.name]);
+        if (percent !== 0) inks[column.name] = percent > 0 ? "Blue" : "Red";
+      }
+    }
+    const textColours = Object.keys(inks).length > 0 ? inks : undefined;
     // Trial Balance (an account above the schedule codes) and Sales with Expense: Enter zooms into the account's Ledger.
     const zoomCode = (reportKey === 6 || reportKey === 280) && !node ? keyOf("SMART_AC_CODE") : 0;
     const acCode = zoomCode > (reportKey === 6 ? 27 : 0) ? zoomCode : 0;
@@ -597,7 +610,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
         ? { id: masterId, code: 0, first: pkvColumn ? String(entry.values[pkvColumn] ?? "") : "", small: true }
         : { id: masterId, code: keyOf("LOG_CODE"), first: firstColumn ? String(entry.values[firstColumn] ?? "") : "" })
       : undefined;
-    return { kind: entry.kind, level: entry.level, rowType, values, ledKey: keyOf("SMART_LED_KEY"), processKey: keyOf("SMART_PROCESS_KEY"), ...(masterLog ? { masterLog } : {}), ...(cellColours ? { cellColours } : {}), ...(acCode ? { acCode } : {}), ...(entry.treeOnly ? { treeOnly: entry.treeOnly } : {}) };
+    return { kind: entry.kind, level: entry.level, rowType, values, ledKey: keyOf("SMART_LED_KEY"), processKey: keyOf("SMART_PROCESS_KEY"), ...(masterLog ? { masterLog } : {}), ...(cellColours ? { cellColours } : {}), ...(textColours ? { textColours } : {}), ...(acCode ? { acCode } : {}), ...(entry.treeOnly ? { treeOnly: entry.treeOnly } : {}) };
   });
 
   // Subtotal and heading colours (report_style, and Update_Subtotal's colour for a grouping column).

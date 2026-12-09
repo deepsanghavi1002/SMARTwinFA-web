@@ -374,6 +374,9 @@ export function MasterProgram({ programName, menuShortName, title, onClose, zoom
   const yearStartText = meta ? formatDesktopDate(new Date(meta.yearStart)) : "";
   const yearEndText = meta ? formatDesktopDate(new Date(meta.yearEnd)) : "";
 
+  /** resetScreen is declared further down; loadGroup reaches the current one through this ref. */
+  const resetScreenRef = useRef<() => void>(() => undefined);
+
   // ---- Cmb_Master_GroupFld_Leave
   const loadGroup = useCallback(async (firstChoice: ComboOption, secondChoice: ComboOption | null) => {
     if (!selection || !def) return;
@@ -424,6 +427,12 @@ export function MasterProgram({ programName, menuShortName, title, onClose, zoom
       setRowStatus(load.records.length ? `1/${load.records.length}` : "");
       const showUpdate = (load.updateTabVisible && load.records.length > 0) || zoomRow >= 0;
       setTab(showUpdate ? "update" : "add");
+      // Nothing to edit for this group and no New Add screen to fall back on (an update-only master): say so and go back to the first combo.
+      if (load.records.length === 0 && !load.addTabVisible && zoomRow < 0) {
+        await ask("No Master to Edit", "Master Validation");
+        resetScreenRef.current();
+        return;
+      }
       setHelp(await fetchHelp(selection, programName, { firstCombo: firstChoice, secondCombo: secondChoice }).catch(() => null));
     } catch (error) {
       await ask(error instanceof Error ? error.message : String(error), "Error Message");
@@ -507,6 +516,7 @@ Discard the changes?`, "Discard Changes", ["Yes", "No"], "No")) !== "Yes") retur
     setSchemeBoxes({});
     setImage(null);
   };
+  useEffect(() => { resetScreenRef.current = resetScreen; });
 
   // ======================================================================================
   // Update grid

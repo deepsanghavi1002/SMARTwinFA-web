@@ -304,6 +304,8 @@ with a 20% discount of 1,600.00. Run from the script only (not clicked through o
 ### Output screen and extras
 - [ ] Ledger Create Group is enabled on the web for keys the desktop skips (4/6/22/23/117/118). (2026-10-05)
 - [ ] Target vs actual (target table has 5 test rows with text amounts "? 10,000.00"; ask how it is used). (2026-10-06)
+- [ ] Budget (monthly = yearly ÷ 12, no month entry): product budget, revision record and entry-time warning not done; many accounts carry a yearly budget of 1.00, so ask whether to ignore it. (2026-12-08)
+- [ ] Budget > Month Wise format and Expense choice (web only): blue / red % text shows on screen, print, PDF and Excel (not CSV, nor the "one record per page" print layout); no % on the final total; no expense account has a yearly budget yet; Expense takes Balance Sheet codes 01-04, income schedules included (they read negative); the old format's final total leaves PERIOD BUDGET blank. (2026-12-08)
 - [ ] Cash forecast (needs outstanding by due date), what-if, pin to dashboard (no dashboard screen). (2026-10-06)
 - [ ] Previous-year compare (the other year's data is in another schema). (2026-10-06)
 - [ ] Group By / Compare / Growth only fully tested on a few reports. (2026-10-06)
@@ -408,6 +410,17 @@ are rewritten in code (`entryDialect`: GetNumbers, tax_type, TO_CHAR of money; p
 ## Master (Master_ProgramGrid)
 
 One generic web master for all MASTER menus (`lib/master-program/`, `features/master-program/`).
+
+- [ ] Addon history (2026-12-09): an addon field with `CHANGE_SAVE,` in `fiel_err` writes an `addon_change` row when
+  its value changes on an Account (program 14) or Product (program 8) edit save (`addonChangeBefore/After` in
+  `save.ts`; effective date = save day, no date prompt yet). No addon carries the tag yet (Sales Man is
+  `TARGET,SALESMAN,SALE_TRG,`); `addon_change` exists only in rishabh_plastic26/27; Product master tested 2026-12-09
+  (prod_id filled, ac_code empty); only key-type (M) addons are tracked, not input-type (I) ones; the Add path is not covered; no report reads the table yet.
+- [x] Addon Change master (2026-12-09, setup DB only, no code): Master > Addon > Addon Change (menumaster key 689,
+  menuid 670, `MD_ADDON_CHANGE`, program_top 53 `MASTER_ADDON_CHANGE`, program_body 1366-1374, database_keys row for
+  ADDON_CHANGE). Update screen only; first combo Account / Product; shows names, not keys; only Effective Date is
+  editable; no Delete (no record_exist column). Not yet opened in the browser (login needs the user). Other installs need
+  the same setup rows and `addon_change` table; undo SQL: `.scratch/restore-addon-change-master.sql`.
 
 - [x] Web sign-in replaces legacy password verification: users set their own web password from a
   one-time link (`web_auth` schema, `lib/auth/`, `middleware.ts`); `user_pw` is never read. Every

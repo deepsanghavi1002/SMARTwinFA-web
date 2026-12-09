@@ -50,12 +50,40 @@ export function planCash(input: Readonly<{
   };
 }
 
-/** One account's budget (the account master's) against what it did in the report's period. */
+/** The months the dates touch, a part month counting as a whole one. */
+export function monthsInPeriod(from: Date, upto: Date): number {
+  return Math.max(0, (upto.getFullYear() - from.getFullYear()) * 12 + upto.getMonth() - from.getMonth() + 1);
+}
+
+/** The yearly budget's share for the months: a twelfth of it for each. */
+/** The months the dates touch, in order, each as "yyyy-mm" with its heading ("APR_26"). */
+export function monthsList(from: Date, upto: Date): { key: string; name: string; start: Date }[] {
+  const names = ["APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC", "JAN", "FEB", "MAR"];
+  return Array.from({ length: monthsInPeriod(from, upto) }, (_, at) => {
+    const start = new Date(from.getFullYear(), from.getMonth() + at, 1);
+    const month = start.getMonth();
+    return { key: `${start.getFullYear()}-${String(month + 1).padStart(2, "0")}`, name: `${names[(month + 9) % 12]}_${String(start.getFullYear() % 100).padStart(2, "0")}`, start };
+  });
+}
+
+/** How far a month's figure is above (+) or below (-) its budget, as a percentage; null when there is no budget. */
+export function deviationPercent(actual: number, budget: number): number | null {
+  return budget > 0 ? Math.round((actual - budget) / budget * 10000) / 100 : null;
+}
+
+export function periodBudget(yearly: number, months: number): number {
+  return Math.round((yearly * months * 100) / 12) / 100;
+}
+
+/** One account's budget for the report's months (from the account master's yearly one) against what it did in those dates. */
 export type BudgetUse = Readonly<{
   code: number;
   name: string;
   /** 2 debtors (sales books), 3 creditors (purchase books). */
   book: number;
+  /** The yearly budget, and the months of it that `budget` covers. */
+  yearly?: number;
+  months?: number;
   budget: number;
   actual: number;
   /** Actual less budget (negative: still to use). */
@@ -64,7 +92,7 @@ export type BudgetUse = Readonly<{
   used: number;
 }>;
 
-export function budgetUse(input: Readonly<{ code: number; name: string; book: number; budget: number; actual: number }>): BudgetUse {
+export function budgetUse(input: Readonly<{ code: number; name: string; book: number; yearly?: number; months?: number; budget: number; actual: number }>): BudgetUse {
   const budget = Math.round(input.budget * 100) / 100;
   const actual = Math.round(input.actual * 100) / 100;
   return { ...input, budget, actual, variance: Math.round((actual - budget) * 100) / 100, used: budget === 0 ? 0 : actual / budget };

@@ -103,7 +103,7 @@ export type ReportDefinition = Readonly<{
   name: string;
   /** report_head, the output's title. */
   head: string;
-  firstCombo: Readonly<{ visible: boolean; label: string; options: readonly Readonly<{ text: string; value: string; book?: number }>[] }>;
+  firstCombo: Readonly<{ visible: boolean; label: string; options: readonly Readonly<{ text: string; value: string; book?: number; /** The schedules (BS_ID) the Account tab keeps to (Budget's EXPENSE). */ schedules?: readonly number[] }>[] }>;
   dates: Readonly<{
     fromVisible: boolean;
     uptoVisible: boolean;
@@ -187,6 +187,8 @@ export type OutputRow = Readonly<{
   masterLog?: Readonly<{ id: number; code: number; first: string; small?: boolean }>;
   /** A cell's own background (column key to colour), where the desktop colours a cell by its row's value (Stock Status). */
   cellColours?: Readonly<Record<string, string>>;
+  /** A cell's own text colour (column key to colour): Budget's expense months, over the budget blue and under it red. */
+  textColours?: Readonly<Record<string, string>>;
   /** The account of the row where Enter zooms into its Ledger (Trial Balance, Sales with Expense). */
   acCode?: number;
   /** Cells of a subtotal line that show only while the tree is on (the ageing's oldest Days and longest CDays), by column key. */

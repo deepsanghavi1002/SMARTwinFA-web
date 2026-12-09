@@ -4,7 +4,7 @@ import { SETUP_SCHEMA } from "../master-program/session";
 import type { ReportCall } from "./call";
 import { ReportRefusal } from "./refusal";
 import { convertForOperation, desktopDate, formulaValidation, isNumeric, parseSelectionDate, quotedList } from "./formula";
-import { againstBookItems, fillControl, firstComboValues, lostFocusItems, PORTED_REPORTS, readReportProperties } from "./setup";
+import { againstBookItems, BUDGET_EXPENSE_CHOICE, BUDGET_FIRST_LABEL, BUDGET_MONTH_FORMAT, fillControl, firstComboValues, lostFocusItems, PORTED_REPORTS, readReportProperties } from "./setup";
 import { pgFragment, setBooksValueInString, setupSelect } from "./sqlText";
 
 export { pgFragment };
@@ -137,7 +137,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
 
   const moneyColumns = await moneyColumnNames(loader);
   const controlVals = await loader.readTable(`SELECT * FROM ${SETUP_SCHEMA}.report_controlval WHERE rep_properties_id = $1 ORDER BY rep_control_id, control_serial`, [reportKey]) ?? [];
-  const controlValRow = (key: number) => controlVals.find((row) => toInt(field(row, "rep_controlval_key")) === key) ?? null;
+  const controlValRow = (key: number): Row | null => key === BUDGET_MONTH_FORMAT.controlValKey ? { formating_sp_id: BUDGET_MONTH_FORMAT.spId } : controlVals.find((row) => toInt(field(row, "rep_controlval_key")) === key) ?? null;
   const controlRows = await loader.readTable(`SELECT * FROM ${SETUP_SCHEMA}.report_control WHERE rep_properties_id = $1 ORDER BY control_disporder`, [reportKey]) ?? [];
   const controlRow = (name: string) => controlRows.find((row) => text(row, "control_name") === name && !flag(row, "control_runtime") && flag(row, "control_visible"));
   const outputColumns = await loader.readTable(`SELECT * FROM ${SETUP_SCHEMA}.report_outputcol WHERE rep_properties_id = $1 ORDER BY outputcol_serial`, [reportKey]) ?? [];
@@ -179,6 +179,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
       .split("|sys.smart_lic|").join(String(session.licence));
     const rows = sql === "" ? [] : await loader.readTable(setupSelect(sql)) ?? [];
     if (flag(properties, "first_combo_all")) rows.unshift({ [text(properties, "display_cols_list")]: "ALL", [text(properties, "key_col_name")]: -1 });
+    if (reportKey === 42) rows.push({ [text(properties, "display_cols_list")]: BUDGET_EXPENSE_CHOICE.text, [text(properties, "key_col_name")]: BUDGET_EXPENSE_CHOICE.book });
     const values = firstComboValues(rows, text(properties, "key_col_name"), text(properties, "display_cols_list"));
     firstRow = rows.find((_row, index) => values[index] === firstValue) ?? null;
     if (!firstRow) throw new ReportRefusal(`Choose a ${text(properties, "first_label_caption") || "first combo"} entry from its list`);
@@ -209,7 +210,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
   const formatingRow = formatItem ? controlValRow(formatItem.controlValKey) : null;
 
   // tbx_repdateselection / tbx_repselection.
-  const dateLine = `${text(properties, "first_label_caption")} : ${firstText} - ${fromVisible ? ` From ${desktopDate(from)}` : ""}${uptoVisible ? ` Upto ${desktopDate(upto)}` : ""}`;
+  const dateLine = `${reportKey === 42 ? BUDGET_FIRST_LABEL : text(properties, "first_label_caption")} : ${firstText} - ${fromVisible ? ` From ${desktopDate(from)}` : ""}${uptoVisible ? ` Upto ${desktopDate(upto)}` : ""}`;
   const groupCaption = text(controlRow("lbchk_Group"), "control_caption");
   const filterCaption = text(controlRow("lbox_Filter"), "control_caption");
   const sortCaption = text(controlRow("lBox_Sorting"), "control_caption");
@@ -319,7 +320,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
   if (formatItem && groupItems.length > 0 && text(formatingRow, "formating_sp_id").toUpperCase() === "SPC_SUMMARY" && tickedGroups.length === 1 && tickedGroups[0].text.toUpperCase() === "ACCOUNT") {
     throw new ReportRefusal(`${formatItem.text}\nonly possible when other then or with account selected in group`, "Invalid selection");
   }
-  const formatted = formatItem !== null && (await listItems("lBox_Formating")).indexOf(formatItem) > 0;
+  const formatted = formatItem !== null && (await listItems("lBox_Formating")).indexOf(formatItem) > 0 && formatItem.controlValKey !== BUDGET_MONTH_FORMAT.controlValKey;
 
   // The sort's date column.
   let useDefaultDate = false;

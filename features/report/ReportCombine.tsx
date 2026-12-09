@@ -102,8 +102,9 @@ function accountScopeOf(def: ReportDefinition | null, first: string): { help: He
   const bookKey = Object.keys(help?.rows[0] ?? {}).find((key) => key.toLowerCase() === "book");
   if (!help || !books || !bookKey) return null;
   // EXPENSE: the Account tab lists only the accounts of the Expense schedule (BS_ID 30), in every report that has the Expense choice.
-  const bsKey = option?.text.trim().toUpperCase().includes("EXPENSE") || option?.text.trim().toUpperCase().includes("DEBIT NOT AGAINST") ? Object.keys(help?.rows[0] ?? {}).find((key) => key.toLowerCase() === "bs_id") : undefined;
-  const keep = (row: Readonly<Record<string, string>>) => books.includes(Number(row[bookKey])) && (bsKey === undefined || Number(row[bsKey]) === EXPENSE_SCHEDULE);
+  const schedules = option?.schedules ? new Set(option.schedules) : null;
+  const bsKey = schedules || option?.text.trim().toUpperCase().includes("EXPENSE") || option?.text.trim().toUpperCase().includes("DEBIT NOT AGAINST") ? Object.keys(help?.rows[0] ?? {}).find((key) => key.toLowerCase() === "bs_id") : undefined;
+  const keep = (row: Readonly<Record<string, string>>) => books.includes(Number(row[bookKey])) && (bsKey === undefined || (schedules ? schedules.has(Number(row[bsKey])) : Number(row[bsKey]) === EXPENSE_SCHEDULE));
   return help.rows.some(keep) ? { help, keep, defaultTicked: FORM_SUMMARY_LIKE.has(def.key) } : null;
 }
 

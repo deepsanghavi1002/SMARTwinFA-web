@@ -112,7 +112,8 @@ export function previewPages(table: ExportTable, options: PdfOptions): PreviewPa
           if (total !== null && total !== undefined) return `<td class="pv-r">${escape(fit(cellText(total, column), room, size, true))}</td>`;
           return at === band.labelAt ? "<td>Total</td>" : "<td></td>";
         }
-        return `<td${alignClass(column.align)}>${marked(fit(cellText(table.rows[line][source] ?? null, column), room, size, false), needle)}</td>`;
+        const ink = table.textColours?.[line]?.[source];
+        return `<td${alignClass(column.align)}${ink ? ` style="color:#${ink}"` : ""}>${marked(fit(cellText(table.rows[line][source] ?? null, column), room, size, false), needle)}</td>`;
       }).join("");
       const classes = [isTotal ? "pv-total" : line % 2 === 1 && !table.rowStyles?.[line]?.fill ? "pv-alt" : "", search && line === search.currentLine ? "pv-hit-row" : ""].filter(Boolean).join(" ");
       const rowStyle = isTotal ? null : table.rowStyles?.[line] ?? null;

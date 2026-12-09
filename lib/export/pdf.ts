@@ -410,7 +410,10 @@ export function pdf(table: ExportTable, options: PdfOptions): Uint8Array {
           else if (index === band.labelAt) place("Total", { ...column, align: "left" }, index, baseline, true);
           return;
         }
+        const ink = table.textColours?.[line]?.[source];
+        if (ink) ops.push(`${[0, 2, 4].map((at) => num(parseInt(ink.slice(at, at + 2), 16) / 255)).join(" ")} rg`);
         place(cellText(table.rows[line][source] ?? null, column), column, index, baseline, Boolean(rowStyle?.bold));
+        if (ink) ops.push("0 g");
       });
       rowY -= rowHeight;
     }

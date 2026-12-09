@@ -1074,6 +1074,7 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
           throw new Error("Master unable to Save Another User Already Save... Save not successful");
         }
       }
+      const changeWatch = !boolRunDelete && !record.deleted && (programId === 14 || programId === 8) ? await addonChangeBefore(client, session.companySchema, programId, programId === 14 ? (pkTable[0] ?? 0) : productId) : null;
       for (const raw of queries) {
         if (!raw) continue;
         let sql = raw;
@@ -1085,6 +1086,7 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
         statements.push(sql);
         await runStatement(client, sql);
       }
+      if (changeWatch) statements.push(...await addonChangeAfter(client, changeWatch));
       if (session.flags.logFileSpecial) statements.push(...await specialLog(loader, programId, request, prepared, pkTable[0] ?? 0, { kind: "update", tableName: grid.updateTables[0] ?? "", deleted: record.deleted, values: record.values, shown: shownSource }));
       if (!boolRunDelete) {
         const copy = { programId, group: request.group, partyName, productName };
@@ -1163,6 +1165,43 @@ async function editSysValue(loader: Loader, programId: number, request: EditSave
     case "sys.blank": return "''";
     default: return "";
   }
+}
+
+/**
+ * Addon history. An addon field whose fiel_err holds "CHANGE_SAVE," (Account / Product master) keeps every change
+ * of its value as a new addon_change row: old and new addon value keys, the effective date (the save day) and the save
+ * date / time. The value before the save is read here; addonChangeAfter compares it with the value after the update.
+ * A record that had no addon row yet has no old value, so its first value is not a change.
+ */
+type AddonWatch = { schema: string; owner: "code" | "prod_id"; ownerId: number; fields: { column: string }[]; before: Row };
+
+async function addonChangeBefore(client: Client, schema: string, programId: number, ownerId: number): Promise<AddonWatch | null> {
+  if (!(ownerId > 0)) return null;
+  const relate = programId === 14 ? "A" : "P";
+  const owner = programId === 14 ? "code" : "prod_id";
+  const defs = (await client.query(`SELECT fiel_save FROM ${schema}.addon_fld WHERE fiel_relate = $1 AND fiel_masterpos = 'Y' AND COALESCE(fiel_pos, '') <> 'D' AND ',' || UPPER(REPLACE(COALESCE(fiel_err, ''), ' ', '')) LIKE '%,CHANGE_SAVE,%'`, [relate])).rows as Row[];
+  if (defs.length === 0) return null;
+  const present = new Set(((await client.query(`SELECT LOWER(column_name) AS c FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'addon_data'`, [schema])).rows as Row[]).map((row) => String(row.c)));
+  const fields = defs.map((def) => ({ column: `key_${toText(def.fiel_save).trim().toLowerCase()}` })).filter((fld) => fld.column !== "key_" && present.has(fld.column));
+  if (fields.length === 0 || !present.has(owner)) return null;
+  const before = (await client.query(`SELECT ${fields.map((fld) => fld.column).join(", ")} FROM ${schema}.addon_data WHERE ${owner} = $1 LIMIT 1`, [ownerId])).rows[0] as Row | undefined;
+  return before ? { schema, owner, ownerId, fields, before } : null;
+}
+
+async function addonChangeAfter(client: Client, watch: AddonWatch): Promise<string[]> {
+  const after = (await client.query(`SELECT ${watch.fields.map((fld) => fld.column).join(", ")} FROM ${watch.schema}.addon_data WHERE ${watch.owner} = $1 LIMIT 1`, [watch.ownerId])).rows[0] as Row | undefined;
+  if (!after) return [];
+  const now = new Date();
+  const written: string[] = [];
+  for (const fld of watch.fields) {
+    const oldKey = toInt(watch.before[fld.column]);
+    const newKey = toInt(after[fld.column]);
+    if (oldKey === newKey) continue;
+    const sql = `INSERT INTO ${watch.schema}.addon_change (ac_code, prod_id, old_addonkey, new_addonkey, effective_date, last_savedate, last_savetime) VALUES (${watch.owner === "code" ? watch.ownerId : "NULL"}, ${watch.owner === "prod_id" ? watch.ownerId : "NULL"}, ${oldKey}, ${newKey}, CURRENT_DATE, CURRENT_DATE, ${quote(formatDesktopTime(now))})`;
+    written.push(sql);
+    await runStatement(client, sql);
+  }
+  return written;
 }
 
 async function productEditFollowUp(loader: Loader, prepared: PreparedProgram, record: EditedRecord, productId: number): Promise<string[]> {

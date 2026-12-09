@@ -213,3 +213,34 @@ test("group by offers a period on every date column, typed as a date or holding 
   } as unknown as ReportOutput;
   assert.deepEqual(dateColumns(output).map((c) => c.key), ["DATE", "CHQ_DATE", "TYPED"], "UPDATE_NOTE says date but holds no dates; name is not a date");
 });
+
+test("period budget: a twelfth of the yearly one for each month the dates touch", async () => {
+  const { monthsInPeriod, periodBudget } = await import("../lib/report/planning.ts");
+  assert.equal(monthsInPeriod(new Date(2026, 3, 1), new Date(2026, 5, 30)), 3);
+  assert.equal(monthsInPeriod(new Date(2026, 3, 15), new Date(2026, 3, 20)), 1, "a part month counts whole");
+  assert.equal(monthsInPeriod(new Date(2026, 3, 1), new Date(2027, 2, 31)), 12);
+  assert.equal(periodBudget(1200000, 3), 300000);
+  assert.equal(periodBudget(100000, 1), 8333.33);
+  assert.equal(periodBudget(100000, 12), 100000);
+});
+
+test("budget expense months: month headings and the per cent above or below the monthly budget", async () => {
+  const { deviationPercent, monthsList } = await import("../lib/report/planning.ts");
+  const months = monthsList(new Date(2026, 11, 15), new Date(2027, 1, 1));
+  assert.deepEqual(months.map((month) => [month.key, month.name]), [["2026-12", "DEC_26"], ["2027-01", "JAN_27"], ["2027-02", "FEB_27"]]);
+  assert.equal(deviationPercent(1250, 1000), 25);
+  assert.equal(deviationPercent(400, 1000), -60);
+  assert.equal(deviationPercent(400, 0), null);
+});
+
+test("export: a row's text colours go to the print, PDF and Excel table", async () => {
+  const { reportExportTable } = await import("../lib/report/exportTable.ts");
+  const { xlsx } = await import("../lib/export/xlsx.ts");
+  const columns = [{ key: "name", caption: "NAME", width: 90, align: "L", kind: "text", decimals: 0, visible: true }, { key: "APR_26_%", caption: "APR 26 %", width: 90, align: "R", kind: "number", decimals: 2, visible: true }] as const;
+  const row = (percent: string, textColours?: Record<string, string>) => ({ kind: "data" as const, level: -2, rowType: "", values: { name: "A", "APR_26_%": percent }, ledKey: 0, processKey: 0, ...(textColours ? { textColours } : {}) });
+  const output = { headingColours: {}, headingCaptions: {}, dateLine: "" } as never;
+  const table = reportExportTable({ output, columns, rows: [row("25.00", { "APR_26_%": "Blue" }), row("-70.00", { "APR_26_%": "Red" }), row("")], widthOf: () => 90, company: "C", title: "T", entries: 3 });
+  assert.deepEqual(table.textColours, [[null, "0000FF"], [null, "FF0000"], null]);
+  const book = new TextDecoder().decode(xlsx(table));
+  assert.ok(book.includes('<color rgb="FF0000FF"/>') && book.includes('<color rgb="FFFF0000"/>') && book.includes('<fonts count="6">'));
+});

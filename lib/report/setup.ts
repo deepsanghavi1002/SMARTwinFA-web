@@ -52,6 +52,18 @@ export async function readReportProperties(loader: Loader, reportName: string): 
 }
 
 /**
+ * Budget (42), web only, kept here and not in the setup database:
+ *  - a second format beside the setup's NONE (report_controlval 358): the chosen accounts month by month against a twelfth of their
+ *    yearly budget;
+ *  - a third first-combo choice beside the debtors and creditors: EXPENSE, the general ledger (book 1) accounts of the Trading, Profit &
+ *    Loss, Appropriation and Income & Expense schedules (Balance Sheet codes 01 to 04; 08 and 09, assets and liabilities, are left out).
+ */
+export const BUDGET_MONTH_FORMAT = { controlValKey: -42001, text: "Month Wise", spId: "MONTH_WISE" } as const;
+export const BUDGET_EXPENSE_CHOICE = { text: "EXPENSE", book: 1 } as const;
+export const BUDGET_EXPENSE_SCHEDULES = "('01', '02', '03', '04')";
+export const BUDGET_FIRST_LABEL = "Budget For";
+
+/**
  * SP_FILL_RPT_CONTROL: a control's items from report_controlval (display_order), and which help
  * grids its items fill. A fixed item (F) gets VALUE_COL -1, -2 ...; a query item (Q) runs its
  * query_table query, whose columns are taken by position (CON_VAL, DISPLAY_COL, VALUE_COL, EXTRA_1-5).
@@ -93,6 +105,7 @@ export async function fillControl(loader: Loader, reportKey: number, controlKey:
       helps.push({ helpId, grid: text(value, "visible_controls_lst") || "UNKNOWN_HELP_GRID", frozen: frozen === null || frozen === undefined ? -1 : toInt(frozen) });
     }
   }
+  if (reportKey === 42 && items.some((item) => item.controlValKey === 358)) items.push({ controlValKey: BUDGET_MONTH_FORMAT.controlValKey, text: BUDGET_MONTH_FORMAT.text, value: "-2", extra: ["", "", "", "", ""], showControls: "" });
   return { items, helps };
 }
 
@@ -310,12 +323,18 @@ export async function loadReport(loader: Loader, reportName: string, menuShortNa
   const unsupported: string[] = [];
 
   // First combo (first_combo_query; |sys.tarikh1| etc. in dd/MMM/yyyy; FIRST_COMBO_ALL adds ALL / -1).
-  const firstCombo: { visible: boolean; label: string; options: { text: string; value: string; book?: number }[] } = { visible: flag(properties, "first_combo_visible"), label: text(properties, "first_label_caption"), options: [] };
+  const firstCombo: { visible: boolean; label: string; options: { text: string; value: string; book?: number; schedules?: number[] }[] } = { visible: flag(properties, "first_combo_visible"), label: text(properties, "first_label_caption"), options: [] };
   if (firstCombo.visible) {
     firstCombo.options.push(...await firstComboOptions(loader, properties));
     if (flag(properties, "first_combo_all") && !(reportKey === 121 && session.licence === 71)) firstCombo.options.unshift({ text: "ALL", value: "-1" });
     // The pricelists' W.E.F Date combos list ALL last (its date is null); here ALL is the first option.
     if (PRICELIST_REPORTS.has(reportKey)) firstCombo.options.sort((a, b) => Number(b.text.trim().toUpperCase() === "ALL") - Number(a.text.trim().toUpperCase() === "ALL"));
+    if (reportKey === 42) {
+      // The Account tab lists, for EXPENSE, only the accounts of its schedules.
+      const schedules = await loader.readTable(`SELECT bs_key FROM ${session.companySchema}.balsheet WHERE left(bs_code, 2) IN ${BUDGET_EXPENSE_SCHEDULES}`) ?? [];
+      firstCombo.label = BUDGET_FIRST_LABEL;
+      firstCombo.options.push({ text: BUDGET_EXPENSE_CHOICE.text, value: String(BUDGET_EXPENSE_CHOICE.book), schedules: schedules.map((row) => toInt(field(row, "bs_key"))) });
+    }
   }
 
   // Report controls: shown ones are filled through SP_FILL_RPT_CONTROL; runtime ones come from runtime_controls.

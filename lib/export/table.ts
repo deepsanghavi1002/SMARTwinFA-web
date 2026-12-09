@@ -43,6 +43,8 @@ export type ExportTable = Readonly<{
   totals?: readonly (number | null)[];
   /** Each row's colour and weight (null: plain), as the grid shows its headings and subtotals. */
   rowStyles?: readonly (ExportRowStyle | null)[];
+  /** Cells with a text colour of their own (RRGGBB), row by row, column by column (null: black): Budget's months over / under. */
+  textColours?: readonly (readonly (string | null)[] | null)[];
   /**
    * Excel formulas (without the "=") for cells of `rows`, row by row, column by column (null: the cell's value). Only the Excel
    * export uses them, and writes the cell's value beside the formula so it shows before Excel works it out.
