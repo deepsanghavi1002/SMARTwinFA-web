@@ -15,6 +15,8 @@ export type EntryOption = Readonly<{
   series?: readonly string[];
   /** A figure shown beside the name in a cell's list, not stored (Payment Manual Allot: the party's closing balance, +Dr / -Cr). */
   note?: string;
+  /** How the list shows the entry ("PCS (Pieces)"); the cell holds text only (lib/combo-label). */
+  label?: string;
 }>;
 
 /** A header control from entry_control (cmb_SmallEntry1-3, dtp_Date1-3, tbx_Text1-3). */

@@ -319,6 +319,14 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
     columns.push(base);
   }
 
+  // Target (152), Sales Man / Collection detail: a month's % column is as wide as its heading, its Target and Sale columns share one width.
+  if (reportKey === 152 && table.has("Yearly_Target")) {
+    const monthly = columns.filter((column) => /^[A-Za-z]{3}\d\d_(Target|Sale)$/.test(column.name));
+    const wide = Math.max(0, ...monthly.map((column) => column.width));
+    for (const column of monthly) column.width = wide;
+    for (const column of columns) if (/^[A-Za-z]{3}\d\d_%$/.test(column.name)) column.width = column.caption.length * 8 + 14;
+  }
+
   // Budget (42): the setup's BUDGET column now holds the period's share of the yearly budget.
   if (reportKey === 42) for (const column of columns) if (column.name.toUpperCase() === "BUDGET") { column.caption = "PERIOD BUDGET"; column.width = Math.max(column.width, 130); }
 
@@ -452,7 +460,8 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
   // Stock Summary and the Stock report's Summary format: with an addon ticked the products stay under their addon, each addon block ending in its subtotal (as the Stock report's own list does).
   // A blank line between a group's subtotal and the next addon heading (web only), so one addon's block stands apart from the next.
   for (let at = out.length - 1; at > 0; at -= 1) if ((/^ADDON_[0-9]$/.test(out[at].rowType) || (reportKey === 17 && out[at].rowType === "PRODUCT")) && out[at - 1].kind === "subtotal") out.splice(at, 0, { kind: "data", level: -2, rowType: "GAP", values: {} });
-  const finalTotal = ![18, 22, 57, 136, 138, 156, 279, 280, 281].includes(reportKey) || reportKey === 80;
+  // Target (152), Sales Man / Collection detail: each salesman's own total line is in the table (a final total would add them twice).
+  const finalTotal = (![18, 22, 57, 136, 138, 156, 279, 280, 281].includes(reportKey) || reportKey === 80) && !(reportKey === 152 && table.has("Yearly_Target"));
   // Trial Balance / Schedule with the account as the only group: one row an account, no subtotals, but the final total is still required.
   const totalWanted = subtotalsWanted || (accountOnly && (flag(properties, "subtotal_req") || scheduleSubtotals));
   if (finalTotal && totalWanted && !(reportKey === 4 && call.formating === "MONTHLY")) {
@@ -489,6 +498,16 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
     out.push({ kind: "data", level: -2, rowType: "COUNT", values: { [table.name("selected_date")!]: `Total Entries : ${count}` } });
   }
 
+  // Target (152), Sales Man / Collection detail: a salesman's total line is the subtotal of his group (F6 folds the report to these lines, the Group By summary).
+  const salesmanGroups = reportKey === 152 && table.has("Yearly_Target") && table.has("ROW_DATA_TYPE");
+  if (salesmanGroups) {
+    const nameName = table.name("Name");
+    for (const entry of out) {
+      if (entry.rowType.toUpperCase() !== "FT") continue;
+      entry.kind = "subtotal"; entry.level = 0; entry.rowType = "";
+      entry.caption = `* Subtotal For : ${nameName ? cellString(entry.values[nameName]).replace(/^Total : /, "") : ""} `;
+    }
+  }
   // The visible columns and the rows as the grid draws them.
   const shown = columns.filter((column) => column.visible && !removed.has(column.name.toUpperCase()) && !alwaysHidden.has(column.name.toUpperCase()));
   const ledgerDrawing = (reportKey === 4 && call.formating !== "MONTHLY") || reportKey === 38 || reportKey === 62;
@@ -500,6 +519,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
     const typeOf: Record<string, string> = { SMART_NAME: "AC", SMART_SELECTED_BOOK: "BOOK", SMART_SELECTED_SCHDULE: "SCHEDULE", SMART_SELECTED_ADDON1: "ADDON_1", SMART_SELECTED_ADDON2: "ADDON_2", SMART_SELECTED_ADDON3: "ADDON_3", SMART_SELECTED_ADDON4: "ADDON_4" };
     groupColumns.forEach((column, level) => { const type = typeOf[column.toUpperCase()]; if (type) headingLevel[type] = level; });
   }
+  if (salesmanGroups) headingLevel.ADDON_1 = 0;
   // A blank line before each main group's heading (the first group, level 0; the ledger's account), so where one group ends stands out. The grid draws it white.
   for (let at = out.length - 1; at > 0; at -= 1) {
     const type = out[at].rowType.toUpperCase();
@@ -596,6 +616,13 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
         if (percent !== 0) inks[column.name] = percent > 0 ? "Blue" : "Red";
       }
     }
+    // Target (152), Sales Man / Collection detail: the achievement and its % are blue above the target and red below it.
+    if (reportKey === 152) {
+      for (const name of ["Achieved_Value", "Achieved_%"]) {
+        const figure = num(entry.values[name]);
+        if (figure !== 0) inks[name] = figure > 0 ? "Blue" : "Red";
+      }
+    }
     const textColours = Object.keys(inks).length > 0 ? inks : undefined;
     // Trial Balance (an account above the schedule codes) and Sales with Expense: Enter zooms into the account's Ledger.
     const zoomCode = (reportKey === 6 || reportKey === 280) && !node ? keyOf("SMART_AC_CODE") : 0;
@@ -638,7 +665,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
     selectionLine: plan.selectionLine,
     columns: shown.map(({ key, caption, width, align, kind, decimals, visible }) => ({ key, caption, width, align, kind, decimals, visible })),
     rows,
-    groups: groupColumns,
+    groups: salesmanGroups ? ["SMART_SELECTED_ADDON1"] : groupColumns,
     records,
     frozen: 0,
     subtotals: flag(properties, "subtotal_req"),

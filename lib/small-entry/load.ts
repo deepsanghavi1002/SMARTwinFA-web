@@ -9,6 +9,7 @@ import { orderByAliases, quotedAliases } from "./text";
 import { ENTRY_APPROVED, lockStoppedParties } from "./entry32";
 import { BANK_RECO, bankBalances } from "./bankReco";
 import { entryGridSql } from "./gridSql";
+import { rowLabel } from "../combo-label";
 import { accountAddonFields } from "./accountAddon";
 import type { EntryColumn, EntryControl, EntryDefinition, EntryGrid, EntryOption, EntryState } from "./types";
 
@@ -169,7 +170,9 @@ export async function queryOptions(loader: Loader, sql: string): Promise<EntryOp
   const rows = await loader.readTable(sql);
   return (rows ?? []).map((row) => {
     const values = Object.values(row);
-    return { text: toText(displayValue(values[0])), value: toText(displayValue(values[1] ?? values[0])) };
+    const text = toText(displayValue(values[0]));
+    const label = rowLabel(text, row);
+    return { text, value: toText(displayValue(values[1] ?? values[0])), ...(label === undefined ? {} : { label }) };
   });
 }
 

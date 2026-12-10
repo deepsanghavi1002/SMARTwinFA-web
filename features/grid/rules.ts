@@ -128,6 +128,11 @@ export function dropPadding(setup: Pick<Setup, "allow_space">, text: string): st
   return setup.allow_space ? text : text.trimEnd();
 }
 
+/** A percentage column (setup FIELD_SUFFIX "%"): its editor has no calculator or clear button; Alt+C and + * / = still open the calculator. */
+export function isPlainFigure(setup: Pick<Setup, "field_type" | "force_inputtype" | "field_suffix">): boolean {
+  return isNumberField(setup) && String(setup.field_suffix ?? "").trim() === "%";
+}
+
 /** A field that holds a number: type N or C, or forced to numeric input. */
 export function isNumberField(setup: Pick<Setup, "field_type" | "force_inputtype">): boolean {
   return setup.field_type === "N" || setup.field_type === "C" || setup.force_inputtype === "N";

@@ -10,6 +10,7 @@ import { sysValueLookups } from "../sys-values-db";
 import { applyPermission, getPermission, readPw, toInt, toText } from "./legacy";
 import { columnName, replaceSessionValues, setDataBaseName } from "./sql";
 import { GST_START_DATE, readRights, SETUP_SCHEMA } from "./session";
+import { comboLabel, rowLabel } from "../combo-label";
 import type { MasterSession } from "./session";
 import type { AddRow, ComboKind, ComboOption, GroupLoad, GroupState, ProgramDefinition, UpdateColumn, UpdateRecord } from "./types";
 
@@ -86,13 +87,15 @@ export function displayValue(value: unknown): string {
 /** Func_InsertBlankRow: "(blank)" with no value, first. */
 const withBlank = (options: ComboOption[]) => [{ text: "(blank)", value: "" }, ...options];
 
-function optionsFrom(rows: Row[] | null, display?: string, value?: string): ComboOption[] {
+function optionsFrom(rows: Row[] | null, display?: string, value?: string, also?: string): ComboOption[] {
   if (!rows) return [];
   return rows.map((row) => {
     const keys = Object.keys(row);
     const text = display ? field(row, display) : row[keys[0]];
     const id = value ? field(row, value) : row[keys[1]];
-    return { text: displayValue(text), value: displayValue(id) };
+    const shown = displayValue(text);
+    const label = also ? comboLabel(shown, field(row, also)) : rowLabel(shown, row);
+    return label === undefined ? { text: shown, value: displayValue(id) } : { text: shown, value: displayValue(id), label };
   });
 }
 
@@ -568,7 +571,7 @@ async function comboOptions(loader: Loader, row: ProgramBodySetup, group: GroupS
       const sql = toText(field(queryRow, "query_string")).split("|sys.user_no|").join(String(loader.session.userNo)).split("|sys.entry_id|").join("0");
       const rows = await loader.readTable(sql);
       if (!rows) return { options: null, disable: false, firstValue: null };
-      const options = blank(optionsFrom(rows, toText(field(queryRow, "combo_displaymember")), toText(field(queryRow, "combo_valuemember"))));
+      const options = blank(optionsFrom(rows, toText(field(queryRow, "combo_displaymember")), toText(field(queryRow, "combo_valuemember")), toText(field(queryRow, "combo_otherfld_lst")).trim()));
       return { options, disable: false, firstValue: options[0] ?? null };
     }
     case "V": {
@@ -631,6 +634,28 @@ async function applySetupChange(loader: Loader, programId: number, rows: BodyRow
 // ---------------------------------------------------------------------------------------
 // Cmb_Master_GroupFld_Leave + Fill_UpdateGrid
 
+/**
+ * Sales Target (45): the addon each addon category lists is the first addon whose fiel_err carries the category's tag
+ * (SALE_TRG / RECP_TRG on an account addon, PROD_TRG on a product addon). Returns the heading of the name column; an
+ * addon category with no such addon stops the load with "No Addon found...".
+ */
+const SALES_TARGET_CATEGORIES: Readonly<Record<string, { heading: string; tag: string; relate: string }>> = {
+  "Account": { heading: "Account", tag: "", relate: "" },
+  "Account Sales Addon": { heading: "", tag: "SALE_TRG", relate: "A" },
+  "Account Collection Addon": { heading: "", tag: "RECP_TRG", relate: "A" },
+  "Product": { heading: "Product", tag: "", relate: "" },
+  "Product Addon": { heading: "", tag: "PROD_TRG", relate: "P" },
+};
+
+async function salesTargetHeading(loader: Loader, category: string): Promise<string> {
+  const entry = SALES_TARGET_CATEGORIES[category];
+  if (!entry) return "";
+  if (entry.tag === "") return entry.heading;
+  const rows = await loader.readTable(`SELECT fiel_name FROM |sys.db|addon_fld WHERE fiel_pos <> 'D' AND fiel_relate = $1 AND UPPER(fiel_err) LIKE $2 ORDER BY fiel_serial, fiel_key LIMIT 1`, [entry.relate, `%${entry.tag}%`]);
+  if (!rows) throw new Error("No Addon found...");
+  return toText(field(rows[0], "fiel_name")).trim();
+}
+
 export async function loadGroup(loader: Loader, programName: string, group: GroupState): Promise<GroupLoad> {
   const { session } = loader;
   const started = Date.now();
@@ -641,6 +666,8 @@ export async function loadGroup(loader: Loader, programName: string, group: Grou
   if (hasSecondCombo(programId) && !group.secondCombo) {
     return { kind: "second-combo", label: "Select", options: await secondComboOptions(loader, programId, group) };
   }
+
+  const targetHeading = programId === 45 ? await salesTargetHeading(loader, group.firstCombo.text) : "";
 
   const context = loadContext(session, programId, group, await rateAddons(loader, programId));
   let coreEntry = false;
@@ -812,6 +839,7 @@ export async function loadGroup(loader: Loader, programName: string, group: Grou
       let editableColumn = row.update_grid_editable;
       // Shown in Proper Case whatever case the setup stores (lib/master-program/heading.ts).
       const caption = properHeading(row.value_compulsory ? `* ${row.head_grid.trim()}` : row.head_grid.trim());
+      const shownCaption = targetHeading !== "" && name === "ent_name" ? properHeading(targetHeading) : caption;
 
       if (row.enable_by_firstcmbval.trim() !== "") {
         const effect = applyPermission(getPermission(permissionSource, "E", "first_combo", row.enable_by_firstcmbval.trim(), false, false));
@@ -853,7 +881,7 @@ export async function loadGroup(loader: Loader, programName: string, group: Grou
       if (programId === 34) editableColumn = true;
       columns.push({
         key,
-        caption,
+        caption: shownCaption,
         width: row.update_grid_width,
         visible,
         editable: editableColumn,
@@ -887,17 +915,15 @@ export async function loadGroup(loader: Loader, programName: string, group: Grou
 
     // Programs 43, 44, 45 (targets) overlay the saved target values onto the listed rows.
     // target.trg_value is money or numeric(19,2) in PostgreSQL (money has no operators against a plain 0), so it is compared as numeric.
-    if (programId === 43 || programId === 45) {
-      const sql = programId === 43
-        ? "select a.*,b.sub_name,b.para_id,b.sub_code from |sys.db|target a left join |sys.db|addon_sub b on a.trg_aaocode=b.sub_code where coalesce(trg_value::numeric,0) = 0 and b.sub_pos='A' order by trg_aaocode,trg_from,trg_upto"
-        : "select a.*,b.sub_name,b.para_id,b.sub_code from |sys.db|target a left join |sys.db|addon_sub b on a.trg_aaocode=b.sub_code where coalesce(trg_perc,0) = 0 and b.sub_pos='A' order by trg_aaocode,trg_from,trg_upto";
+    // Sales Target (45) reads its saved rows in its own query (setup), by category and year; only 43 is overlaid here, and the category rows (trg_recid) are not its.
+    if (programId === 43) {
+      const sql = "select a.*,b.sub_name,b.para_id,b.sub_code from |sys.db|target a left join |sys.db|addon_sub b on a.trg_aaocode=b.sub_code where coalesce(trg_value::numeric,0) = 0 and coalesce(a.trg_recid,'') = '' and b.sub_pos='A' order by trg_aaocode,trg_from,trg_upto";
       const targets = await loader.readTable(sql);
       for (const record of records) {
         const match = targets?.find((target) => displayValue(field(target, "sub_name")) === (record.sub_name ?? "") && displayValue(field(target, "trg_from")) === (record.trg_from ?? "") && displayValue(field(target, "trg_upto")) === (record.trg_upto ?? ""));
         if (!match || toInt(field(match, "trg_key")) <= 0) continue;
         for (const column of ["trg_key", "trg_aaocode", "trg_aaofld", "last_savedate", "last_savetime"]) record[column] = displayValue(field(match, column));
-        if (programId === 43) record.trg_perc = displayValue(field(match, "trg_perc"));
-        if (programId === 45) { record.trg_value = displayValue(field(match, "trg_value")); record.trg_visit = displayValue(field(match, "trg_visit")); }
+        record.trg_perc = displayValue(field(match, "trg_perc"));
       }
     }
     if (programId === 44) {

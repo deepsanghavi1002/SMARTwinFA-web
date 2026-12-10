@@ -10,7 +10,8 @@ import type { PublicProgramBodySetup } from "../master-rules";
  * save grid is rebuilt on the server at save time from the same setup.
  */
 
-export type ComboOption = Readonly<{ text: string; value: string }>;
+/** label: how the drop-down lists the entry ("PCS (Pieces)"); the cell still holds and saves text. */
+export type ComboOption = Readonly<{ text: string; value: string; label?: string }>;
 
 /**
  * How a field edits. "1" is the group combo itself; "N" (or blank) is plain input. "M" is not a

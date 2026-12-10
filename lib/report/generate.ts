@@ -262,7 +262,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
   const call: ReportCall = {
     reportKey, formating: "", closingNeeded: false, from, upto, dateField: "", queryStart: "", queryEnd: "", from_: "", where: "", groupBy: "", orderBy: "",
     checkQuery: "", filterText: "", sortingText: "", seriesText: "", acAddonRelate: "", prodAddonRelate: "", acAddonRepdefa: "", prodAddonRepdefa: "", addonEntryPos: "", addonMasterPos: "",
-    selectKey: ["", "", "", "", ""], selectBookKey: "", selectScheduleKey: "", selectIdoptKey: "",
+    selectKey: ["", "", "", "", ""], targetGroup: null, selectBookKey: "", selectScheduleKey: "", selectIdoptKey: "",
     headingAddon: ["", "", "", ""], selectedAddon: ["", "", "", ""], addon: ["", "", "", ""], text: ["", "", "", "", "", "", "", "", "", ""],
     filterId: "", book: -1, againstBook: -1, fcValue: Number(firstValue) || 0, fcText: firstText, database: `${schema}.`, prvDatabase: "", openingFrom: "",
     slabKey: 0, slabsKey: "", slabsCount: 0, slabText: "", tarikh1: session.tarikh1, tarikh2: session.tarikh2, yearId: session.yearId,
@@ -509,6 +509,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
         const ticked = tickedOf(grid);
         // The product help needs no selection: with none ticked every product is meant, and the group adds no keys to the report's where (its from, order and group by still apply).
         const everyProduct = grid === "C1HelpProduct" && ticked.length === 0;
+        if (reportKey === 152 && (grid === "C1HelpAccount" || grid === "C1HelpProduct")) call.targetGroup = { kind: grid === "C1HelpAccount" ? "AC" : "PR", fieldKey: 0, fieldSave: "", relate: "", keys: ticked.map((key) => key.split("|")[0]) };
         if (ticked.length === 0 && !everyProduct) { failures += ` - Minimum One ${caption} Should Be Selected To Generate Report\n`; continue; }
         // The product help's ticks are the products' keys; a group whose where names the code (Description, Party Wise Rate's
         // Product Code: "product.PROD_SHORT in") would compare the code with a number, which PostgreSQL refuses: the key is compared.
@@ -568,6 +569,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
         if (!/^[A-Za-z0-9_]+$/.test(fieldSave)) throw new ReportRefusal(`Addon ${group.text} has an invalid field name`);
         const ticked = tickedOf("C1HelpAddon").filter((key) => key.split("|")[0] === group.value).map((key) => key.split("|")[1] ?? "");
         if (ticked.length === 0) { failures += ` - Minimum One ${caption} Should Be Selected To Generate Report\n`; continue; }
+        if (reportKey === 152) call.targetGroup = { kind: "ADDON", fieldKey: Number(group.value), fieldSave, relate: group.extra[2].toUpperCase(), keys: ticked };
         if (!isWhereBlank()) {
           if (otherGroup || otherAddon) where += " and ";
           else { where += " and ("; addBracket = true; }
