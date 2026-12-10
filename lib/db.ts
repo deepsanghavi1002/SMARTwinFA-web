@@ -21,7 +21,7 @@ import { logEvent } from "./log.ts";
  * PGPASSWORD) in .env.local. pg lets a connectionString override an explicit
  * `password`, so the two must not be mixed.
  */
-function clientConfig() {
+export function clientConfig() {
   const password = process.env.DB_PASSWORD || process.env.PGPASSWORD;
   if (!password) {
     throw new Error("DB_PASSWORD is not configured; set it in .env.local");

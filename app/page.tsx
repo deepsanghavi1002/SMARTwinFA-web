@@ -26,6 +26,7 @@ import { PayrollJournal } from "../features/payroll/PayrollJournal";
 import { PayrollBankSheet, PayrollOutstanding, PayrollStatutory, PayrollUntagged } from "../features/payroll/PayrollReports";
 import { PayrollAttendance, PayrollPayslip, PayrollProcess, PayrollRegister } from "../features/payroll/PayrollRun";
 import { TransferBalance } from "../features/utility/TransferBalance";
+import { Scheduler } from "../features/scheduler/Scheduler";
 import { AskAi } from "../features/ask/AskAi";
 import { isMessageBoxOpen, messageBox } from "../features/ui/MessageBox";
 import { PanBar } from "../features/ui/PanBar";
@@ -81,7 +82,7 @@ const FAVOURITES_ID = -9002;
 /** At most this many program windows open at once (each keeps its grid in memory). */
 const MAX_WINDOWS = 10;
 
-type Screen = "home" | "master" | "small-entry" | "entry" | "report" | "pie-chart" | "year-chart" | "dashboard" | "security" | "transport" | "notepad" | "check-gst" | "repost" | "transfer" | "print-designer" | "payroll-setup" | "payroll-components" | "payroll-staff" | "payroll-attendance" | "payroll-process" | "payroll-register" | "payroll-payslip" | "payroll-tagging" | "payroll-pending" | "payroll-journal" | "payroll-outstanding" | "payroll-banksheet" | "payroll-statutory" | "payroll-untagged" | "pending";
+type Screen = "home" | "master" | "small-entry" | "entry" | "report" | "pie-chart" | "year-chart" | "dashboard" | "security" | "transport" | "notepad" | "check-gst" | "repost" | "transfer" | "print-designer" | "scheduler" | "payroll-setup" | "payroll-components" | "payroll-staff" | "payroll-attendance" | "payroll-process" | "payroll-register" | "payroll-payslip" | "payroll-tagging" | "payroll-pending" | "payroll-journal" | "payroll-outstanding" | "payroll-banksheet" | "payroll-statutory" | "payroll-untagged" | "pending";
 
 export interface WindowInstance extends MenuNode {
   menuId: number;
@@ -201,6 +202,7 @@ function screenOf(node: MenuNode | null): Screen {
   if (code === "U_NOTEPAD") return "notepad";
   if (code === "UTILITY_CHECK_GSTNO" && node.actionMenu) return "check-gst";
   if (code === "PRINT_DESIGNER") return "print-designer";
+  if (code === "SCHEDULER") return "scheduler";
   if (code === "PAYROLL_SETUP") return "payroll-setup";
   if (code === "PAYROLL_COMPONENTS") return "payroll-components";
   if (code === "PAYROLL_STAFF") return "payroll-staff";
@@ -863,6 +865,7 @@ The ${open} open window${open === 1 ? "" : "s"} will close, and work not saved i
       case "notepad": return <Notepad title={node.label} onClose={close} />;
       case "check-gst": return <CheckGstNo menuShortName={node.menuShortName ?? ""} title={node.label} onClose={close} />;
       case "print-designer": return <PrintDesigner title={node.label} onClose={close} />;
+      case "scheduler": return <Scheduler menuShortName={node.menuShortName ?? ""} title={node.label} onClose={close} />;
       case "payroll-setup": return <PayrollSetup menuShortName={node.menuShortName ?? ""} title={node.label} onClose={close} />;
       case "payroll-components": return <PayrollComponents menuShortName={node.menuShortName ?? ""} title={node.label} onClose={close} />;
       case "payroll-staff": return <PayrollStaff menuShortName={node.menuShortName ?? ""} title={node.label} onClose={close} />;
