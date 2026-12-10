@@ -416,6 +416,14 @@ One generic web master for all MASTER menus (`lib/master-program/`, `features/ma
   `save.ts`; effective date = save day, no date prompt yet). No addon carries the tag yet (Sales Man is
   `TARGET,SALESMAN,SALE_TRG,`); `addon_change` exists only in rishabh_plastic26/27; Product master tested 2026-12-09
   (prod_id filled, ac_code empty); only key-type (M) addons are tracked, not input-type (I) ones; the Add path is not covered; no report reads the table yet.
+- [ ] Target report (152) on the Sales Target rows (2026-12-10): Group list = Account / Sales addon / Collection addon / Product / Product addon (real addon names; setup rows in report_controlval + query_table ADDON_MASTER_LIST_TARGET(_P)); lib/report/reportStandard.ts targetYearly. Actual = net sale (Account, Sales addon), cash+bank receipts (Collection addon: books 4,5, party credited - check with the user), invoice line value (Product, Product addon). Not done: quantity / visit targets vs actual; "Sales With Expense" and "Group Wise" options still use the old monthly targets; Product addon list empty until an addon is tagged PROD_TRG.
+- [ ] Sales Target master (2026-12-10, program 45 `MASTER_SALES_ADDON_TARGET`, menu "Sales Target", setup DB + code): first combo
+  Account / Account Sales Addon (fiel_err SALE_TRG) / Account Collection Addon (RECP_TRG) / Product / Product Addon (PROD_TRG);
+  one yearly row per party / addon value / product in `target` (trg_recid AC/SA/CA/PR/PA, trg_from/upto = the accounting year,
+  year_id via table_properties, total value / visit / quantity / UOM, trg_perc1..12 = Apr..Mar). Several tagged addons -> the first
+  is listed; none -> "No Addon found...". Not done: nothing yet reads these rows (Target vs Actual report); month % are not
+  checked to total 100; the old monthly rows (master 43, report 152) are untouched and report 152 now ignores trg_recid rows;
+  backup of the old setup rows: `.scratch/backup-program-45-2026-12-10.json`.
 - [x] Addon Change master (2026-12-09, setup DB only, no code): Master > Addon > Addon Change (menumaster key 689,
   menuid 670, `MD_ADDON_CHANGE`, program_top 53 `MASTER_ADDON_CHANGE`, program_body 1366-1374, database_keys row for
   ADDON_CHANGE). Update screen only; first combo Account / Product; shows names, not keys; only Effective Date is

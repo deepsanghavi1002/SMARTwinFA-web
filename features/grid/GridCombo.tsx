@@ -26,7 +26,7 @@ const SearchIcon = () => <svg className="ui-search" viewBox="0 0 16 16" aria-hid
 export function GridCombo({ options, current, pointAt = "", startWith = "", place, onPick, onCancel }: {
   /** Where the pointer rests when the cell holds nothing yet (the name entered last). */
   pointAt?: string;
-  options: readonly { text: string; value: string; note?: string }[];
+  options: readonly { text: string; value: string; note?: string; label?: string }[];
   /** The value the cell holds now. */
   current: string;
   /** A letter typed on the cell that opened the list: the search starts with it. */
@@ -41,7 +41,7 @@ export function GridCombo({ options, current, pointAt = "", startWith = "", plac
     const needle = query.trim().toUpperCase();
     if (needle === "") return options;
     const starts = options.filter((option) => option.text.trim().toUpperCase().startsWith(needle));
-    const contains = options.filter((option) => !option.text.trim().toUpperCase().startsWith(needle) && option.text.toUpperCase().includes(needle));
+    const contains = options.filter((option) => !option.text.trim().toUpperCase().startsWith(needle) && (option.label ?? option.text).toUpperCase().includes(needle));
     return [...starts, ...contains];
   }, [options, query]);
   const [active, setActive] = useState(() => (startWith ? 0 : Math.max(0, options.findIndex((option) => option.text === current), current === "" && pointAt !== "" ? options.findIndex((option) => option.text === pointAt) : -1)));
@@ -119,7 +119,7 @@ export function GridCombo({ options, current, pointAt = "", startWith = "", plac
                   onMouseUp={() => onPick(option.text, 0)}
                 >
                   <span className="mp-grid-combo-tick">{isCurrent ? <Check /> : null}</span>
-                  <span className="mp-grid-combo-text"><Matched text={option.text} query={query} /></span>
+                  <span className="mp-grid-combo-text"><Matched text={option.label ?? option.text} query={query} /></span>
                   {option.note !== undefined && <span className={`mp-grid-combo-note${option.note.startsWith("-") ? " mp-grid-combo-neg" : ""}`}>{option.note}</span>}
                 </li>
               );

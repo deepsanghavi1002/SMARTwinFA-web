@@ -9,8 +9,8 @@ import { applyPermission, formatDesktopDate, getPermission, parseDesktopDate, ru
 import type { AddRow, CloudPush, ComboOption, GroupLoad, GroupState, ProgramDefinition, UpdateColumn, UpdateRecord } from "../../lib/master-program/types";
 import { masterCall } from "./api";
 import type { ExportCell, ExportColumn, ExportTable } from "../../lib/export/table";
-import { carryString, closedByPartner as partnerCloses, closedByRow as rowRulesClose, dateOutsideYear, dropPadding, duplicateAgainstUpdate, duplicateInGrid, fitCase, pairedClosed, pairedMessage, gstStateMismatch, isNumberField as isNumberSetup, keyPress, numberRules, rowRuled as rowRuledColumn, sameGroup, styleCase, typingAllowed, validate } from "./rules";
-import { alignOf, roundToPlaces, tooltipText, zeroAsBlank } from "../grid/cellText";
+import { carryString, closedByPartner as partnerCloses, closedByRow as rowRulesClose, dateOutsideYear, dropPadding, duplicateAgainstUpdate, duplicateInGrid, fitCase, pairedClosed, pairedMessage, gstStateMismatch, isNumberField as isNumberSetup, isPlainFigure, keyPress, numberRules, rowRuled as rowRuledColumn, sameGroup, styleCase, typingAllowed, validate } from "./rules";
+import { alignOf, roundToPlaces, tooltipText, zeroAsBlank, zeroHidden } from "../grid/cellText";
 import { keepGridFocus as keepFocusOn } from "../grid/focus";
 import { headCurrent } from "../grid/headCursor";
 import { remainingAfterKey, typeAtCaret } from "../grid/caret";
@@ -121,8 +121,8 @@ function columnFilterHolds(column: UpdateColumn, filter: ColumnFilter, record: U
 const shownText = (record: UpdateRecord | undefined, column: UpdateColumn) => cellShown(cellOf(record, column.key), column);
 
 /** How a stored value shows in an Update-grid cell: formatted, or a multi-pick's keys as names. */
-const cellShown = (value: string, column: Pick<UpdateColumn, "comboKind" | "options" | "format">) =>
-  column.comboKind === "M" ? keyListNames(value, column.options) : formatCell(value, column.format).trim();
+const cellShown = (value: string, column: Pick<UpdateColumn, "comboKind" | "options" | "format" | "caption" | "setup">) =>
+  column.comboKind === "M" ? keyListNames(value, column.options) : formatCell(zeroHidden(column.caption, column.setup, Boolean(column.options?.length), value), column.format).trim();
 
 /** How a stored value shows in a cell, per Setting_GridCol's Format. */
 function formatCell(value: string, format: string): string {
@@ -1389,7 +1389,7 @@ Discard the changes?`, "Discard Changes", ["Yes", "No"], "No")) !== "Yes") retur
       };
     });
     const rows: ExportCell[][] = shownRows.map((row) => columns.map((column, index) => {
-      const raw = cellOf(records[row], column.key).trim();
+      const raw = zeroHidden(column.caption, column.setup, Boolean(column.options?.length), cellOf(records[row], column.key)).trim();
       if (raw === "") return null;
       if (exportColumns[index].kind === "number") { const value = toDecimal(raw.replace(/,/g, "")); return Number.isFinite(value) ? value : raw; }
       if (exportColumns[index].kind === "date") return parseDesktopDate(raw) ?? raw;
@@ -1421,7 +1421,7 @@ Discard the changes?`, "Discard Changes", ["Yes", "No"], "No")) !== "Yes") retur
     table: buildExportTable,
     name: `${def?.heading || title} - ${first?.text ?? ""}`,
     sheet: first?.text || "Master",
-    csv: () => [columns.map((column) => column.caption), ...shownRows.map((row) => columns.map((column) => (column.comboKind === "M" ? shownText(records[row], column) : formatCell(cellOf(records[row], column.key), column.format))))],
+    csv: () => [columns.map((column) => column.caption), ...shownRows.map((row) => columns.map((column) => (column.comboKind === "M" ? shownText(records[row], column) : formatCell(zeroHidden(column.caption, column.setup, Boolean(column.options?.length), cellOf(records[row], column.key)), column.format))))],
     shownRows: shownRows.length,
     totalRows: liveRows.length,
     unsaved,
@@ -2227,10 +2227,10 @@ Discard the changes?`, "Discard Changes", ["Yes", "No"], "No")) !== "Yes") retur
                       ) : (
                         <span className="mp-editor-wrap" role="presentation" onClick={(event) => event.stopPropagation()}>
                           <input ref={focusOnMount} className="mp-editor" style={{ textAlign: alignOf(row.setup.add_grid_align) }} type="text" autoComplete="off" data-password={row.setup.force_inputtype === "P" ? "typed" : undefined} inputMode={isNumberSetup(row.setup) ? "decimal" : undefined} data-own-alt-keys={isNumberSetup(row.setup) ? "c" : undefined} value={addText} onChange={(event) => { if (typingAllowed(row.setup, addText, event.target.value)) setAddText(event.target.value); }} onKeyDown={(event) => void addKeys(event)} />
-                          {tools.buttons(editorKindOf(row.setup.field_type), addText, setAddText, numberRules(row.setup))}
+                          {tools.buttons(editorKindOf(row.setup.field_type), addText, setAddText, numberRules(row.setup), false, undefined, isPlainFigure(row.setup))}
                         </span>
                       )
-                    ) : row.setup.force_inputtype === "P" && row.fieldInput !== "" ? "*********" : row.comboKind === "M" ? keyListNames(row.fieldInput, row.options) : row.fieldInput}
+                    ) : row.setup.force_inputtype === "P" && row.fieldInput !== "" ? "*********" : row.comboKind === "M" ? keyListNames(row.fieldInput, row.options) : zeroHidden(row.headLabel, row.setup, Boolean(row.options?.length), row.fieldInput)}
                   </td>
                 </tr>
               ))}
@@ -2368,12 +2368,12 @@ Discard the changes?`, "Discard Changes", ["Yes", "No"], "No")) !== "Yes") retur
                             ) : (
                               <span className="mp-editor-wrap">
                                 <input ref={focusOnMount} className="mp-editor" type="text" autoComplete="off" data-password={column.setup.force_inputtype === "P" ? "typed" : undefined} inputMode={isNumberSetup(column.setup) ? "decimal" : undefined} data-own-alt-keys={isNumberSetup(column.setup) ? "c" : undefined} value={editText} onChange={(event) => { if (!typingAllowed(column.setup, editText, event.target.value)) return; setEditText(event.target.value); followHelp(column.key, event.target.value); }} onKeyDown={(event) => void editorKeys(event)} />
-                                {tools.buttons(editorKindOf(column.setup.field_type), editText, setEditText, numberRules(column.setup))}
+                                {tools.buttons(editorKindOf(column.setup.field_type), editText, setEditText, numberRules(column.setup), false, undefined, isPlainFigure(column.setup))}
                               </span>
                             )
                           ) : (
                             <>
-                              <FoundText text={column.comboKind === "M" ? shownText(record, column) : current && column.setup.force_inputtype === "P" && cellOf(record, column.key) === "*********" && cellOf(backup[row], column.key) !== "" && cellOf(backup[row], column.key) !== "*********" ? cellOf(backup[row], column.key) : current && column.setup.force_inputtype === "P" && cellOf(record, column.key) === "*********" && cellOf(record, `__reveal_${column.key}`) !== "" ? cellOf(record, `__reveal_${column.key}`) : formatCell(cellOf(record, column.key), column.format)} typed={current ? typed : ""} kind={findKindOfType(column.setup.field_type)} />
+                              <FoundText text={column.comboKind === "M" ? shownText(record, column) : current && column.setup.force_inputtype === "P" && cellOf(record, column.key) === "*********" && cellOf(backup[row], column.key) !== "" && cellOf(backup[row], column.key) !== "*********" ? cellOf(backup[row], column.key) : current && column.setup.force_inputtype === "P" && cellOf(record, column.key) === "*********" && cellOf(record, `__reveal_${column.key}`) !== "" ? cellOf(record, `__reveal_${column.key}`) : formatCell(zeroHidden(column.caption, column.setup, Boolean(column.options?.length), cellOf(record, column.key)), column.format)} typed={current ? typed : ""} kind={findKindOfType(column.setup.field_type)} />
                               {editable && column.options?.length ? (
                                 <span className="mp-combo-arrow" role="presentation" title="Show the list (Alt+↓ or F4)"
                                   onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); void openCombo(row, column.key); }}>

@@ -36,6 +36,8 @@ export type ReportCall = {
   addonMasterPos: string;
   /** @var_select_key1 .. 4: the ticked addon subs of each addon group, "(1,2)"; key5 the accounts (or products). */
   selectKey: [string, string, string, string, string];
+  /** Target report (152): the ticked Group - an account list, the products (keys empty = all), or an addon field and its ticked subs. */
+  targetGroup: { kind: "AC" | "PR" | "ADDON"; fieldKey: number; fieldSave: string; relate: string; keys: string[] } | null;
   selectBookKey: string;
   selectScheduleKey: string;
   selectIdoptKey: string;

@@ -9,7 +9,7 @@
 const SHORT_FORMS = new Set([
   "GST", "GSTIN", "CGST", "SGST", "IGST", "UTGST", "VAT", "CST", "TIN", "PAN", "TAN", "CIN", "LLPIN",
   "TDS", "TCS", "HSN", "SAC", "IFSC", "MICR", "RTGS", "NEFT", "UPI", "MSME", "FSSAI", "IEC",
-  "UOM", "MRP", "EAN", "SKU", "PIN", "ID", "KYC", "SMS", "OTP", "URL", "QR", "POS", "PO", "DC", "GRN", "LR", "DOB",
+  "UOM", "MRP", "EAN", "SKU", "PIN", "ID", "KYC", "SMS", "OTP", "URL", "QR", "POS", "PO", "DC", "GRN", "LR", "DOB", "RSM", "ASM",
 ]);
 
 export function properHeading(text: string): string {

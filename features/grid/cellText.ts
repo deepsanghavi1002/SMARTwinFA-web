@@ -35,6 +35,11 @@ export function zeroAsBlank(setup: Parameters<typeof isNumberField>[0], hasList:
   return isNumberField(setup) && !hasList && /[0-9]/.test(text) && /^-?[0-9,]*\.?[0-9]*$/.test(text) && Number(text.replace(/,/g, "")) === 0 ? "" : value;
 }
 
+/** A percentage or discount column (its heading says % or Discount) shows nothing for a zero, not 0.00. */
+export function zeroHidden(caption: string, setup: Parameters<typeof isNumberField>[0], hasList: boolean, value: string): string {
+  return /%|disc/i.test(caption) ? zeroAsBlank(setup, hasList, value) : value;
+}
+
 /** A setup alignment code as CSS: R right, C or M centre, anything else left. */
 export const alignOf = (align: string | null | undefined): "left" | "right" | "center" => {
   const code = (align ?? "").trim().toUpperCase();
