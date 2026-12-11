@@ -4,9 +4,14 @@ import "./globals.css";
 // The Modern view's Light and Dark colours (generated from the rules above by `npm run theme`), then the Modern design layer on top.
 import "./modern-theme.generated.css";
 import "./modern-ui.css";
+// The Scheduler screen (features/scheduler/Scheduler.tsx).
+import "./scheduler.css";
+// The CHAT screen (features/chat/Chat.tsx).
+import "./chat.css";
 // Phones and tablets: the menu drawer, the bottom bar, touch sizes. Last, so it wins over the desktop layers above.
 import "./responsive.css";
 import { MessageBoxHost } from "../features/ui/MessageBox";
+import { PopupNotifier } from "../features/notify/PopupNotifier";
 import { NoBrowserMenu } from "../features/ui/NoBrowserMenu";
 import { ClientErrorReporter } from "../features/ui/ClientErrorReporter";
 
@@ -68,6 +73,8 @@ export default function RootLayout({
         <ClientErrorReporter />
         {/* The one message box every screen uses (features/ui/MessageBox). */}
         <MessageBoxHost />
+        {/* Scheduled popup messages for the signed-in user (features/notify). */}
+        <PopupNotifier />
         <NoBrowserMenu />
       </body>
     </html>

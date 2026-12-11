@@ -14,7 +14,9 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { transaction } from "../lib/db.ts";
-import { applySchedulerMenu } from "../lib/scheduler/menu.ts";
+import { placeMenuItems } from "../lib/menu-items.ts";
+import { SCHEDULER_MENU_ITEMS, SCHEDULER_RETIRED_MENUS } from "../lib/scheduler/menu.ts";
+import { CHAT_MENU_ITEMS, CHAT_RETIRED_MENUS } from "../lib/chat/menu.ts";
 
 // Reads .env.local for the connection settings; values already in the environment win. Values are not printed.
 const envFile = path.resolve(".env.local");
@@ -26,14 +28,20 @@ if (fs.existsSync(envFile)) {
   }
 }
 
-const migration = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "db", "migrations", "0003_smart_web_schedules.sql");
+const migrations = ["0003_smart_web_schedules.sql", "0004_smart_web_notifications.sql", "0005_smart_web_chat.sql"].map((name) =>
+  path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "db", "migrations", name),
+);
 
 await transaction(async (client) => {
-  // The migration file is wrapped in its own BEGIN/COMMIT, so run its statements without them inside this transaction.
-  const sql = fs.readFileSync(migration, "utf8").replace(/^\s*BEGIN;/m, "").replace(/^\s*COMMIT;/m, "");
-  await client.query(sql);
-  const added = await applySchedulerMenu(client);
-  console.log(added.length > 0 ? `Scheduler menu rows added: ${added.join(", ")}` : "Scheduler menu rows already present.");
+  // Each migration file is wrapped in its own BEGIN/COMMIT, so run its statements without them inside this transaction.
+  for (const file of migrations) {
+    const sql = fs.readFileSync(file, "utf8").replace(/^\s*BEGIN;/m, "").replace(/^\s*COMMIT;/m, "");
+    await client.query(sql);
+  }
+  const scheduler = await placeMenuItems(client, SCHEDULER_MENU_ITEMS, SCHEDULER_RETIRED_MENUS);
+  console.log(`Scheduler menu: added ${scheduler.added.join(", ") || "none"}, moved ${scheduler.moved.join(", ") || "none"}, removed ${scheduler.removed.join(", ") || "none"}`);
+  const chat = await placeMenuItems(client, CHAT_MENU_ITEMS, CHAT_RETIRED_MENUS);
+  console.log(`Chat menu: added ${chat.added.join(", ") || "none"}, moved ${chat.moved.join(", ") || "none"}, removed ${chat.removed.join(", ") || "none"}`);
 }, { timeoutMs: 60000 });
-console.log("Scheduler tables are in place (smart_web.user_schedule).");
+console.log("Scheduler tables are in place (smart_web.user_schedule, smart_web.notification).");
 process.exit(0);

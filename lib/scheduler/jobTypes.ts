@@ -1,4 +1,4 @@
-import { expireReportJobs } from "./jobs/expireReportJobs.ts";
+import { showPopupMessage } from "./jobs/showPopupMessage.ts";
 
 /**
  * The job types a user may pick for a schedule. Each entry is code the application owns: a schedule stores only the job type's name and its
@@ -12,11 +12,13 @@ export type JobRunContext = {
 
 export type JobType = {
   description: string;
+  /** Returns the reason the parameters are not acceptable, or null. Checked when the schedule is saved. */
+  check?: (parameters: Record<string, unknown>) => string | null;
   run: (context: JobRunContext) => Promise<void>;
 };
 
 export const jobTypes: Record<string, JobType> = {
-  "expire-report-jobs": expireReportJobs,
+  "show-popup-message": showPopupMessage,
 };
 
 export function jobTypeNames(): string[] {

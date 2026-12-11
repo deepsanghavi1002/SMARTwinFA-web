@@ -84,7 +84,10 @@ export async function createUserSchedule(input: {
   parameters?: Record<string, unknown>;
 }): Promise<UserSchedule> {
   const timeZone = input.timeZone?.trim() || "Asia/Kolkata";
-  if (!jobTypes[input.jobType]) throw new Error(`Unknown job type: ${input.jobType}`);
+  const jobType = jobTypes[input.jobType];
+  if (!jobType) throw new Error(`Unknown job type: ${input.jobType}`);
+  const problem = jobType.check?.(input.parameters ?? {}) ?? null;
+  if (problem) throw new Error(problem);
   if (!validCron(input.cron)) throw new Error("The schedule must be five cron fields, for example 0 2 * * *");
   if (!validTimeZone(timeZone)) throw new Error(`Unknown time zone: ${timeZone}`);
   const row = (
