@@ -319,12 +319,23 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
     columns.push(base);
   }
 
-  // Target (152), Sales Man / Collection detail: a month's % column is as wide as its heading, its Target and Sale columns share one width.
-  if (reportKey === 152 && table.has("Yearly_Target")) {
-    const monthly = columns.filter((column) => /^[A-Za-z]{3}\d\d_(Target|Sale)$/.test(column.name));
+  // Target (152), detail: each kind of column has a width row in REPORT_OUTPUTCOL (TGT_MONTH_PCT, TGT_MONTH_BILLS, TGT_MONTH_TARGET, TGT_MONTH_SALE, TGT_YEARLY_TARGET,
+  // TGT_YEARLY_ACTUAL, TGT_SHARE_PCT, TGT_TOTAL_VISIT, TGT_ACHIEVED_VALUE, TGT_ACHIEVED_PCT); the month's % and Bills are headed by the month's 3 letters (Apr).
+  // A kind with no width there keeps the width worked out from its heading and figures.
+  if (reportKey === 152 && (table.has("Yearly_Target") || table.has("Yearly_Target_Qty"))) {
+    const kindOf = (name: string): string => (/^[A-Za-z]{3}\d\d_%$/.test(name) ? "TGT_MONTH_PCT" : /^[A-Za-z]{3}\d\d_Bills$/.test(name) ? "TGT_MONTH_BILLS" : /^[A-Za-z]{3}\d\d_Target(_Qty)?$/.test(name) ? "TGT_MONTH_TARGET" : /^[A-Za-z]{3}\d\d_Sale(_Qty)?$/.test(name) ? "TGT_MONTH_SALE"
+      : /^Yearly_Target(_Qty)?$/.test(name) ? "TGT_YEARLY_TARGET" : /^Yearly_Actual(_Qty)?$/.test(name) ? "TGT_YEARLY_ACTUAL" : name === "Share_%" ? "TGT_SHARE_PCT" : name === "Total_Visit" ? "TGT_TOTAL_VISIT" : /^Achieved_(Value|Qty)$/.test(name) ? "TGT_ACHIEVED_VALUE" : name === "Achieved_%" ? "TGT_ACHIEVED_PCT" : "");
+    const stored = (kind: string) => { const row = outputByField(kind); return row ? toInt(field(row, "outputcol_width")) : 0; };
+    const heading = (column: { caption: string }) => column.caption.length * 8 + 14;
+    const monthly = columns.filter((column) => ["TGT_MONTH_TARGET", "TGT_MONTH_SALE"].includes(kindOf(column.name)));
     const wide = Math.max(0, ...monthly.map((column) => column.width));
-    for (const column of monthly) column.width = wide;
-    for (const column of columns) if (/^[A-Za-z]{3}\d\d_%$/.test(column.name)) column.width = column.caption.length * 8 + 14;
+    for (const column of columns) {
+      const kind = kindOf(column.name);
+      if (kind === "") continue;
+      if (kind === "TGT_MONTH_PCT" || kind === "TGT_MONTH_BILLS") column.caption = column.caption.replace(/^([A-Z]{3})\d\d /, "$1 ");
+      if (kind === "TGT_MONTH_BILLS") column.decimals = 0;
+      column.width = stored(kind) || (kind === "TGT_MONTH_TARGET" || kind === "TGT_MONTH_SALE" ? Math.round(wide * 0.72) : column.width);
+    }
   }
 
   // Budget (42): the setup's BUDGET column now holds the period's share of the yearly budget.
@@ -461,7 +472,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
   // A blank line between a group's subtotal and the next addon heading (web only), so one addon's block stands apart from the next.
   for (let at = out.length - 1; at > 0; at -= 1) if ((/^ADDON_[0-9]$/.test(out[at].rowType) || (reportKey === 17 && out[at].rowType === "PRODUCT")) && out[at - 1].kind === "subtotal") out.splice(at, 0, { kind: "data", level: -2, rowType: "GAP", values: {} });
   // Target (152), Sales Man / Collection detail: each salesman's own total line is in the table (a final total would add them twice).
-  const finalTotal = (![18, 22, 57, 136, 138, 156, 279, 280, 281].includes(reportKey) || reportKey === 80) && !(reportKey === 152 && table.has("Yearly_Target"));
+  const finalTotal = (![18, 22, 57, 136, 138, 156, 279, 280, 281].includes(reportKey) || reportKey === 80) && !(reportKey === 152 && (table.has("Yearly_Target") || table.has("Yearly_Target_Qty")));
   // Trial Balance / Schedule with the account as the only group: one row an account, no subtotals, but the final total is still required.
   const totalWanted = subtotalsWanted || (accountOnly && (flag(properties, "subtotal_req") || scheduleSubtotals));
   if (finalTotal && totalWanted && !(reportKey === 4 && call.formating === "MONTHLY")) {
@@ -499,7 +510,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
   }
 
   // Target (152), Sales Man / Collection detail: a salesman's total line is the subtotal of his group (F6 folds the report to these lines, the Group By summary).
-  const salesmanGroups = reportKey === 152 && table.has("Yearly_Target") && table.has("ROW_DATA_TYPE");
+  const salesmanGroups = reportKey === 152 && (table.has("Yearly_Target") || table.has("Yearly_Target_Qty")) && table.has("ROW_DATA_TYPE");
   if (salesmanGroups) {
     const nameName = table.name("Name");
     for (const entry of out) {
@@ -618,7 +629,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
     }
     // Target (152), Sales Man / Collection detail: the achievement and its % are blue above the target and red below it.
     if (reportKey === 152) {
-      for (const name of ["Achieved_Value", "Achieved_%"]) {
+      for (const name of ["Achieved_Value", "Achieved_Qty", "Achieved_%"]) {
         const figure = num(entry.values[name]);
         if (figure !== 0) inks[name] = figure > 0 ? "Blue" : "Red";
       }

@@ -167,7 +167,7 @@ export async function formattedReport(loader: Loader, plan: ReportPlan): Promise
     case 162: return tdsReport(loader, plan);
     case 156: return dailyTransaction(loader, plan);
     case 158: return dailyIncoming(loader, plan);
-    case 152: return plan.call.checkQuery.includes("CHK_SMSALEXP,") || plan.call.checkQuery.includes("CHK_GRPSUM,") ? target(loader, plan) : targetYearly(loader, plan);
+    case 152: return targetYearly(loader, plan);
     case 31: return stockVoucher(loader, plan);
     case 32: return interestCalculation(loader, plan);
     case 135: return bookwise(loader, plan);

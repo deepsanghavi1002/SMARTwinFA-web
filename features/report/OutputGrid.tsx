@@ -1371,6 +1371,13 @@ export function OutputGrid({ output: base, fallbackTitle, companyName, userName,
                   className={`mp-cell ${col === at.col ? "rp-head-on" : ""} ${headCurrent(col === at.col)}${isColSelected(col) ? "rp-head-sel" : ""} ${filterable && filters[column.key] ? "mp-filtered" : ""} ${col < frozenCount ? "mp-frozen" : ""} ${col === frozenAt ? "rp-frozen-edge" : ""}`}
                   style={{ width: widthOf(column), textAlign: align(column), ...(col < frozenCount ? { left: lefts[col] } : {}) }}
                   data-tip={`${column.caption} · click to select column · ${filterable ? "▾ to filter · " : ""}right-click for options · drag right edge to size`}
+                  onMouseEnter={(event) => {
+                    // A heading too narrow to show its whole caption gives it as a tooltip.
+                    const cell = event.currentTarget;
+                    const label = cell.querySelector<HTMLElement>(".mp-head-label");
+                    if (label && label.scrollWidth > label.clientWidth + 1) cell.title = column.caption;
+                    else cell.removeAttribute("title");
+                  }}
                   onMouseDown={(event) => {
                     if (event.button !== 0) return;
                     if ((event.target as Element).closest(".mp-resize, button, input, select, label, .mp-filter, .mp-filter-popup")) return;

@@ -117,7 +117,7 @@ export async function standardReport(loader: Loader, plan: ReportPlan): Promise<
     case 162: return tdsReport(loader, plan);
     case 156: return dailyTransaction(loader, plan);
     // The sales person / expense / group summaries still read the old monthly targets; every other layout the Sales Target master's yearly rows.
-    case 152: return plan.call.checkQuery.includes("CHK_SMSALEXP,") || plan.call.checkQuery.includes("CHK_GRPSUM,") ? target(loader, plan) : targetYearly(loader, plan);
+    case 152: return targetYearly(loader, plan);
     case 31: return stockVoucher(loader, plan);
     case 32: return interestCalculation(loader, plan);
     case 135: return bookwise(loader, plan);
@@ -6053,6 +6053,8 @@ export async function targetYearly(loader: Loader, plan: ReportPlan): Promise<Re
   const db = call.database;
   const frag = (sql: string) => pgFragment(sql, plan, loader.session.companySchema);
   const group = call.targetGroup;
+  // First combo: 1 Target in Value (the yearly Total Value, the sale's value), 2 Target in Qty (the Total Quantity, the quantity sold).
+  const qty = call.fcValue === 2;
   if (!group) throw new ReportRefusal("Tick a Group (Account, Sales Man, Product ...) to generate the Target report", "No Selections Done!");
   const keys = group.keys.map((key) => Number(key)).filter((key) => Number.isFinite(key));
   if (group.kind !== "PR" && keys.length === 0) throw new ReportRefusal("Minimum One Selection Should Be Made To Generate Report", "No Selections Done!");
@@ -6076,38 +6078,59 @@ export async function targetYearly(loader: Loader, plan: ReportPlan): Promise<Re
     SA: { code: "t.trg_aaocode", join: `${db}ADDON_SUB e ON e.sub_code = t.trg_aaocode`, name: "e.sub_name", pick: `t.trg_aaofld = ${group.fieldKey} and t.trg_aaocode in (${list})` },
     CA: { code: "t.trg_aaocode", join: `${db}ADDON_SUB e ON e.sub_code = t.trg_aaocode`, name: "e.sub_name", pick: `t.trg_aaofld = ${group.fieldKey} and t.trg_aaocode in (${list})` },
     PA: { code: "t.trg_paocode", join: `${db}ADDON_SUB e ON e.sub_code = t.trg_paocode`, name: "e.sub_name", pick: `t.trg_paofld = ${group.fieldKey} and t.trg_paocode in (${list})` } }[category]!;
-  const targets = (await runReportSql(loader, frag(`SELECT ${entity.code} AS code, ${entity.name} AS name, coalesce(t.trg_value,0)::numeric AS value, coalesce(t.trg_perc1,0)::numeric AS p1, coalesce(t.trg_perc2,0)::numeric AS p2, coalesce(t.trg_perc3,0)::numeric AS p3, coalesce(t.trg_perc4,0)::numeric AS p4, coalesce(t.trg_perc5,0)::numeric AS p5, coalesce(t.trg_perc6,0)::numeric AS p6, coalesce(t.trg_perc7,0)::numeric AS p7, coalesce(t.trg_perc8,0)::numeric AS p8, coalesce(t.trg_perc9,0)::numeric AS p9, coalesce(t.trg_perc10,0)::numeric AS p10, coalesce(t.trg_perc11,0)::numeric AS p11, coalesce(t.trg_perc12,0)::numeric AS p12`
+  const targets = (await runReportSql(loader, frag(`SELECT ${entity.code} AS code, ${entity.name} AS name, coalesce(${qty ? "t.trg_qty" : "t.trg_value"},0)::numeric AS value, coalesce(t.trg_perc1,0)::numeric AS p1, coalesce(t.trg_perc2,0)::numeric AS p2, coalesce(t.trg_perc3,0)::numeric AS p3, coalesce(t.trg_perc4,0)::numeric AS p4, coalesce(t.trg_perc5,0)::numeric AS p5, coalesce(t.trg_perc6,0)::numeric AS p6, coalesce(t.trg_perc7,0)::numeric AS p7, coalesce(t.trg_perc8,0)::numeric AS p8, coalesce(t.trg_perc9,0)::numeric AS p9, coalesce(t.trg_perc10,0)::numeric AS p10, coalesce(t.trg_perc11,0)::numeric AS p11, coalesce(t.trg_perc12,0)::numeric AS p12, coalesce(t.trg_visit,0)::numeric AS visit`
     + ` FROM ${db}TARGET t JOIN ${entity.join} WHERE (t.trg_recid = '${category}' OR (t.trg_recid IS NULL AND '${category}' = 'SA')) AND t.trg_from = ${yearFrom} AND t.trg_upto = ${yearUpto} AND ${entity.pick}`))).rows;
 
   // The actual of each ticked one by month.
   const slab = num((await runReportSql(loader, frag(`SELECT coalesce(slab_key,0) AS k FROM ${db}SLAB_MASTER WHERE SLAB_FROMDT = ${yearFrom} AND SLAB_MASTER = 'Y' AND slab_link = 0 AND SLAB_ACTIVE = 'Y' AND BOOK = 8 LIMIT 1`))).rows[0]?.k);
   const saleBooks = `(led.book = 8 or (led.book = 16 and led.ag_book = 8 and led.type=42) or (led.book = 11 and led.ag_book = 8 and led.type=42))`;
   const accountKey = category === "AC" ? "led.code" : category === "PA" || category === "PR" ? "" : `adata.key_${group.fieldSave}`;
+  // Bills: the sale invoices (book 8) of the month, or the receipts of a Collection addon.
+  const billCount = category === "CA" ? "count(distinct led.led_key)" : "count(distinct case when led.book = 8 then led.led_key end)";
   let actualSql: string;
-  if (category === "CA") {
-    actualSql = `SELECT ${accountKey} AS k, EXTRACT(MONTH FROM led.doc_date)::int AS m, coalesce(sum(led.amount::numeric),0) AS v FROM ${db}LEDGER led JOIN ${db}ADDON_DATA adata ON adata.code = led.code WHERE led.doc_pos <> 'D' AND led.book in (4,5) AND led.ac_dbcode = 2 AND led.doc_date BETWEEN ${from} AND ${upto} AND ${accountKey} in (${list}) GROUP BY 1,2`;
+  const saleQty = "case when led.book = 8 or led.book = 11 then pl.quantity::numeric else pl.quantity::numeric * -1 end";
+  if (qty && category === "CA") throw new ReportRefusal("A Collection target is in value only; choose Target in Value", "Target in Qty");
+  if (qty && (category === "AC" || category === "SA")) {
+    const join = category === "AC" ? "" : `JOIN ${db}ADDON_DATA adata ON adata.code = led.code`;
+    actualSql = `SELECT ${accountKey} AS k, EXTRACT(MONTH FROM led.doc_date)::int AS m, coalesce(sum(${saleQty}),0) AS v, ${billCount} AS c FROM ${db}PROD_LEDGER pl JOIN ${db}LEDGER led ON led.led_key = pl.led_id ${join} WHERE pl.il_pos <> 'D' AND led.doc_pos <> 'D' AND ${saleBooks} AND led.doc_date BETWEEN ${from} AND ${upto} AND ${accountKey} in (${list}) GROUP BY 1,2`;
+  } else if (category === "CA") {
+    actualSql = `SELECT ${accountKey} AS k, EXTRACT(MONTH FROM led.doc_date)::int AS m, coalesce(sum(led.amount::numeric),0) AS v, ${billCount} AS c FROM ${db}LEDGER led JOIN ${db}ADDON_DATA adata ON adata.code = led.code WHERE led.doc_pos <> 'D' AND led.book in (4,5) AND led.ac_dbcode = 2 AND led.doc_date BETWEEN ${from} AND ${upto} AND ${accountKey} in (${list}) GROUP BY 1,2`;
   } else if (category === "PR" || category === "PA") {
     const key = category === "PR" ? "pl.prod_id" : `padata.key_${group.fieldSave}`;
     const join = category === "PR" ? "" : `JOIN ${db}ADDON_DATA padata ON padata.prod_id = pl.prod_id`;
     const pick = category === "PR" ? (keys.length > 0 ? `AND pl.prod_id in (${list})` : "") : `AND ${key} in (${list})`;
-    actualSql = `SELECT ${key} AS k, EXTRACT(MONTH FROM led.doc_date)::int AS m, coalesce(sum(case when led.book = 8 or led.book = 11 then pl.il_value::numeric else pl.il_value::numeric * -1 end),0) AS v FROM ${db}PROD_LEDGER pl JOIN ${db}LEDGER led ON led.led_key = pl.led_id ${join} WHERE pl.il_pos <> 'D' AND led.doc_pos <> 'D' AND ${saleBooks} AND led.doc_date BETWEEN ${from} AND ${upto} ${pick} GROUP BY 1,2`;
+    actualSql = `SELECT ${key} AS k, EXTRACT(MONTH FROM led.doc_date)::int AS m, coalesce(sum(${qty ? saleQty : "case when led.book = 8 or led.book = 11 then pl.il_value::numeric else pl.il_value::numeric * -1 end"}),0) AS v, ${billCount} AS c FROM ${db}PROD_LEDGER pl JOIN ${db}LEDGER led ON led.led_key = pl.led_id ${join} WHERE pl.il_pos <> 'D' AND led.doc_pos <> 'D' AND ${saleBooks} AND led.doc_date BETWEEN ${from} AND ${upto} ${pick} GROUP BY 1,2`;
   } else {
     const join = category === "AC" ? "" : `JOIN ${db}ADDON_DATA adata ON adata.code = led.code`;
-    actualSql = `SELECT ${accountKey} AS k, EXTRACT(MONTH FROM led.doc_date)::int AS m, coalesce(sum(case when led.book = 8 or led.book = 11 then ledext.s_lastot::numeric - ledext.slab_amt::numeric else (ledext.s_lastot::numeric - ledext.slab_amt::numeric) * -1 end),0) AS v FROM ${db}LEDGER led ${join} JOIN ${db}LEDGER_EXT ledext ON ledext.led_id = led.led_key WHERE ledext.il_id is null AND led.doc_pos <> 'D' AND ${saleBooks} AND ledext.slab_id = ${slab} AND led.doc_date BETWEEN ${from} AND ${upto} AND ${accountKey} in (${list}) GROUP BY 1,2`;
+    actualSql = `SELECT ${accountKey} AS k, EXTRACT(MONTH FROM led.doc_date)::int AS m, coalesce(sum(case when led.book = 8 or led.book = 11 then ledext.s_lastot::numeric - ledext.slab_amt::numeric else (ledext.s_lastot::numeric - ledext.slab_amt::numeric) * -1 end),0) AS v, ${billCount} AS c FROM ${db}LEDGER led ${join} JOIN ${db}LEDGER_EXT ledext ON ledext.led_id = led.led_key WHERE ledext.il_id is null AND led.doc_pos <> 'D' AND ${saleBooks} AND ledext.slab_id = ${slab} AND led.doc_date BETWEEN ${from} AND ${upto} AND ${accountKey} in (${list}) GROUP BY 1,2`;
   }
   const actual = new Map<string, number>();
-  for (const row of (await runReportSql(loader, frag(actualSql))).rows) actual.set(`${num(row.k)}|${num(row.m)}`, num(row.v));
+  const bills = new Map<string, number>();
+  for (const row of (await runReportSql(loader, frag(actualSql))).rows) { actual.set(`${num(row.k)}|${num(row.m)}`, num(row.v)); bills.set(`${num(row.k)}|${num(row.m)}`, num(row.c)); }
 
   // The percentages are Apr..Mar: the first is the accounting year's first month.
   const startMonth = call.tarikh1.getMonth();
+  // A target saved with no month % at all (a quantity given for the year only) is spread evenly over the twelve months.
+  for (const target of targets) {
+    if (Array.from({ length: 12 }, (_, at) => num(target[`p${at + 1}`])).every((percent) => percent === 0)) for (let at = 1; at <= 12; at += 1) target[`p${at}`] = 100 / 12;
+  }
 
-  // Sales Man / Collection addon, detail: the salesman as a heading, each of his parties a row (the months' actual), then his total line with the
+  // Every group (Account, Sales Man, Collection, Product, Product addon), detail: the salesman as a heading, each of his parties a row (the months' actual), then his total line with the
   // months' % and target, the actual, the yearly target and actual, and the achievement (actual less target, and its % of the target).
-  if ((category === "SA" || category === "CA") && !call.checkQuery.includes("CHK_SUMMARY,")) {
+  {
+    // Account and Product: the group is the list itself (a row each with its own target); an addon: its parties (or products) under it, sharing its % and target.
+    const own = category === "AC" || category === "PR";
     const partyActual = new Map<string, number>();
-    const partyActualSql = actualSql.replace(/^SELECT /, "SELECT led.code AS pc, ").replace(/ GROUP BY 1,2$/, " GROUP BY 2,1,3");
-    for (const row of (await runReportSql(loader, frag(partyActualSql))).rows) partyActual.set(`${num(row.k)}|${num(row.pc)}|${num(row.m)}`, num(row.v));
-    const parties = (await runReportSql(loader, frag(`SELECT adata.key_${group.fieldSave} AS k, ac.code AS pc, ac.name AS pname FROM ${db}ACCOUNT ac JOIN ${db}ADDON_DATA adata ON adata.code = ac.code WHERE ac.a_pos <> 'D' AND adata.key_${group.fieldSave} in (${list}) ORDER BY ac.name`))).rows;
+    const partyBills = new Map<string, number>();
+    let parties: Row[] = [];
+    if (!own) {
+      const child = category === "PA" ? "pl.prod_id" : "led.code";
+      const partyActualSql = actualSql.replace(/^SELECT /, `SELECT ${child} AS pc, `).replace(/ GROUP BY 1,2$/, " GROUP BY 2,1,3");
+      for (const row of (await runReportSql(loader, frag(partyActualSql))).rows) { partyActual.set(`${num(row.k)}|${num(row.pc)}|${num(row.m)}`, num(row.v)); partyBills.set(`${num(row.k)}|${num(row.pc)}|${num(row.m)}`, num(row.c)); }
+      parties = category === "PA"
+        ? (await runReportSql(loader, frag(`SELECT padata.key_${group.fieldSave} AS k, p.prod_key AS pc, p.prod_desc AS pname FROM ${db}PRODUCT_MASTER p JOIN ${db}ADDON_DATA padata ON padata.prod_id = p.prod_key WHERE padata.key_${group.fieldSave} in (${list}) ORDER BY p.prod_desc`))).rows
+        : (await runReportSql(loader, frag(`SELECT adata.key_${group.fieldSave} AS k, ac.code AS pc, ac.name AS pname FROM ${db}ACCOUNT ac JOIN ${db}ADDON_DATA adata ON adata.code = ac.code WHERE ac.a_pos <> 'D' AND adata.key_${group.fieldSave} in (${list}) ORDER BY ac.name`))).rows;
+    }
     // The months of the report's dates (a part month's target is its share of the days covered), each headed with its year's last two digits (Apr26).
     const shownMonths: { month: number; at: number; key: string; share: number }[] = [];
     for (let cursor = new Date(call.from.getFullYear(), call.from.getMonth(), 1); cursor.getTime() <= call.upto.getTime(); cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1)) {
@@ -6118,89 +6141,98 @@ export async function targetYearly(loader: Loader, plan: ReportPlan): Promise<Re
       const month = cursor.getMonth() + 1;
       shownMonths.push({ month, at: ((cursor.getMonth() - startMonth + 12) % 12) + 1, key: `${MONTH_NAMES[month - 1]}${String(cursor.getFullYear()).slice(-2)}`, share: Math.min(1, covered / days) });
     }
-    const names = ["Name", ...shownMonths.flatMap((m) => [`${m.key}_%`, `${m.key}_Target`, `${m.key}_Sale`]), "Yearly_Target", "Yearly_Actual", "Achieved_Value", "Achieved_%"];
+    const names = ["Name", ...shownMonths.flatMap((m) => [`${m.key}_%`, `${m.key}_Bills`, `${m.key}_Target`, `${m.key}_Sale`]), "Yearly_Target", "Yearly_Actual", "Share_%", ...(category === "SA" || category === "CA" ? ["Total_Visit"] : []), "Achieved_Value", "Achieved_%"];
     const out: Row[] = [];
     const sorted = [...targets].sort((a, b) => targetText(a.name).toLowerCase().localeCompare(targetText(b.name).toLowerCase()));
-    for (const target of sorted) {
+    if (own) {
+      out.push({ Name: category === "AC" ? "Account" : "Product", ROW_DATA_TYPE: "ADDON_1" });
+      const groupAt = out.length;
+      const colSale = new Array<number>(shownMonths.length).fill(0);
+      const colBills = new Array<number>(shownMonths.length).fill(0);
+      const colTarget = new Array<number>(shownMonths.length).fill(0);
+      for (const target of sorted) {
+        const value = num(target.value);
+        const row: Row = { Name: target.name };
+        let year = 0, planned = 0;
+        shownMonths.forEach((m, at) => {
+          const percent = num(target[`p${m.at}`]);
+          const planMonth = targetRound2(value * percent / 100 * m.share);
+          const sale = targetRound2(actual.get(`${num(target.code)}|${m.month}`) ?? 0);
+          const billed = bills.get(`${num(target.code)}|${m.month}`) ?? 0;
+          row[`${m.key}_%`] = percent; row[`${m.key}_Bills`] = billed; row[`${m.key}_Target`] = planMonth; row[`${m.key}_Sale`] = sale;
+          colBills[at] += billed; colSale[at] += sale; colTarget[at] += planMonth; year += sale; planned += planMonth;
+        });
+        row.Yearly_Target = targetRound2(planned); row.Yearly_Actual = targetRound2(year);
+        if (planned > 0) { row.Achieved_Value = targetRound2(year - planned); row["Achieved_%"] = targetRound2((year - planned) / planned * 100); }
+        out.push(row);
+      }
+      const total: Row = { Name: `Total : ${category === "AC" ? "Account" : "Product"}`, ROW_DATA_TYPE: "FT" };
+      shownMonths.forEach((m, at) => { total[`${m.key}_Bills`] = colBills[at]; total[`${m.key}_Target`] = targetRound2(colTarget[at]); total[`${m.key}_Sale`] = targetRound2(colSale[at]); });
+      const planned = colTarget.reduce((sum, v) => sum + v, 0), year = colSale.reduce((sum, v) => sum + v, 0);
+      total.Yearly_Target = targetRound2(planned); total.Yearly_Actual = targetRound2(year);
+      if (planned > 0) { total.Achieved_Value = targetRound2(year - planned); total["Achieved_%"] = targetRound2((year - planned) / planned * 100); }
+      // Share %: each line's part of the group's actual.
+      if (year !== 0) { for (let at = groupAt; at < out.length; at += 1) out[at]["Share_%"] = targetRound2(targetNum(out[at].Yearly_Actual) / year * 100); total["Share_%"] = 100; }
+      out.push(total);
+    } else for (const target of sorted) {
       const value = num(target.value);
       // The salesman's % and target of each month, the same on every one of his parties.
       const monthly = shownMonths.map((m) => { const percent = num(target[`p${m.at}`]); return { percent, target: targetRound2(value * percent / 100 * m.share) }; });
       const periodTarget = targetRound2(monthly.reduce((sum, m) => sum + m.target, 0));
-      const finish = (row: Row, actual: number) => {
-        row.Yearly_Target = periodTarget;
+      const finish = (row: Row, actual: number, planned = periodTarget) => {
+        row.Yearly_Target = planned;
         row.Yearly_Actual = targetRound2(actual);
-        if (periodTarget > 0) { row.Achieved_Value = targetRound2(actual - periodTarget); row["Achieved_%"] = targetRound2((actual - periodTarget) / periodTarget * 100); }
+        if (planned > 0) { row.Achieved_Value = targetRound2(actual - planned); row["Achieved_%"] = targetRound2((actual - planned) / planned * 100); }
       };
       out.push({ Name: target.name, ROW_DATA_TYPE: "ADDON_1" });
+      const partiesAt = out.length;
       const totals = new Array<number>(shownMonths.length).fill(0);
+      const billTotals = new Array<number>(shownMonths.length).fill(0);
+      // The target is the salesman's own, for all his parties together: his line compares it once with the sale of all of them; a party's line shows its sale only.
       for (const party of parties.filter((one) => num(one.k) === num(target.code))) {
         const row: Row = { Name: party.pname };
         let year = 0;
         shownMonths.forEach((m, at) => {
           const sale = targetRound2(partyActual.get(`${num(target.code)}|${num(party.pc)}|${m.month}`) ?? 0);
           row[`${m.key}_%`] = monthly[at].percent;
-          row[`${m.key}_Target`] = monthly[at].target;
+          const billed = partyBills.get(`${num(target.code)}|${num(party.pc)}|${m.month}`) ?? 0;
+          row[`${m.key}_Bills`] = billed;
           row[`${m.key}_Sale`] = sale;
+          billTotals[at] += billed;
           totals[at] += sale;
           year += sale;
         });
         if (year === 0) continue;
-        finish(row, year);
+        row.Yearly_Actual = targetRound2(year);
         out.push(row);
       }
       const total: Row = { Name: `Total : ${targetText(target.name)}`, ROW_DATA_TYPE: "FT" };
       let yearSale = 0;
       shownMonths.forEach((m, at) => {
         total[`${m.key}_%`] = monthly[at].percent;
+        total[`${m.key}_Bills`] = billTotals[at];
         total[`${m.key}_Target`] = monthly[at].target;
         total[`${m.key}_Sale`] = targetRound2(totals[at]);
         yearSale += totals[at];
       });
       finish(total, yearSale);
+      if (num(target.visit) > 0) total.Total_Visit = num(target.visit);
+      // Share %: each party's part of the salesman's actual.
+      if (yearSale !== 0) { for (let at = partiesAt; at < out.length; at += 1) out[at]["Share_%"] = targetRound2(targetNum(out[at].Yearly_Actual) / yearSale * 100); total["Share_%"] = 100; }
       out.push(total);
     }
+    // Summary Require: a row for each of the group's lines (the totals), without the parties or products under them, in the same columns.
+    const summary = call.checkQuery.includes("CHK_SUMMARY,");
+    const lines = summary ? out.filter((row) => row.ROW_DATA_TYPE === "FT").map((row): Row => ({ ...row, Name: targetText(row.Name).replace(/^Total : /, ""), ROW_DATA_TYPE: "" })) : out;
+    const columns = summary ? names : [...names, "ROW_DATA_TYPE"];
+    // The headings say what the figures are: Target in Qty names its columns Target Qty, Sale Qty, Achieved Qty.
+    const heading = (name: string) => (!qty || name === "Name" || name === "ROW_DATA_TYPE" || name === "Achieved_%" || name === "Total_Visit" || name.endsWith("_Bills") || name.endsWith("_%") ? name : name === "Achieved_Value" ? "Achieved_Qty" : `${name}_Qty`);
     const table = new ResultTable();
-    for (const name of [...names, "ROW_DATA_TYPE"]) table.addColumn(name);
-    for (const name of names) if (name !== "Name") table.setKind(name, "decimal");
-    table.rows = out.map((row) => Object.fromEntries([...names, "ROW_DATA_TYPE"].map((name) => [name, row[name] ?? null])));
+    for (const name of columns) table.addColumn(heading(name));
+    for (const name of names) if (name !== "Name") table.setKind(heading(name), "decimal");
+    table.rows = lines.map((row) => Object.fromEntries(columns.map((name) => [heading(name), row[name] ?? null])));
     return table;
   }
-
-  const rows: Row[] = [];
-  for (const target of targets) {
-    const value = num(target.value);
-    const perc = (index: number) => num(target[`p${index}`]);
-    const quarter = (first: number) => targetRound2(value * (perc(first) + perc(first + 1) + perc(first + 2)) / 100);
-    for (const date of monthStarts(call.from, call.upto)) {
-      const month = date.getMonth() + 1;
-      const index = ((date.getMonth() - startMonth + 12) % 12) + 1;
-      rows.push({ SORTING_COL: yyyymmdd(date), Customer_Name: target.name, Yearly_Trg: value, Trg_Qtr1: quarter(1), Trg_Qtr2: quarter(4), Trg_Qtr3: quarter(7), Trg_Qtr4: quarter(10), Month: MONTH_NAMES[month - 1], Month_perc: perc(index), Month_Target: targetRound2(value * perc(index) / 100), Net_Sale: targetRound2(actual.get(`${num(target.code)}|${month}`) ?? 0), _code: target.code });
-    }
-  }
-  const finished: Row[] = targetFinishRows(rows).map((row): Row => ({ ...row, Name: row.Customer_Name }));
-  const decimals = ["Yearly_Trg", "Trg_Qtr1", "Trg_Qtr2", "Trg_Qtr3", "Trg_Qtr4", "Month_perc", "Month_Target", "Net_Sale", "Short_fall", "Tot_Short", "Archive"];
-  const build = (names: readonly string[], list2: readonly Row[], kinds: readonly string[]): ResultTable => {
-    const table = new ResultTable();
-    for (const name of names) table.addColumn(name);
-    for (const column of kinds) if (table.has(column)) table.setKind(column, "decimal");
-    table.rows = list2.map((row) => Object.fromEntries(names.map((name) => [name, row[name] ?? null])));
-    return table;
-  };
-  if (call.checkQuery.includes("CHK_SUMMARY,")) {
-    const sums = new Map<string, Row>();
-    for (const row of finished) {
-      const current = sums.get(targetText(row.Name));
-      if (!current) sums.set(targetText(row.Name), { Name: row.Name, Yearly_Trg: row.Yearly_Trg, Trg_Qtr1: row.Trg_Qtr1, Trg_Qtr2: row.Trg_Qtr2, Trg_Qtr3: row.Trg_Qtr3, Trg_Qtr4: row.Trg_Qtr4, Month_Target: targetNum(row.Month_Target), Net_Sale: targetNum(row.Net_Sale), Short_fall: 0, Archive: 0 });
-      else { current.Month_Target = targetNum(current.Month_Target) + targetNum(row.Month_Target); current.Net_Sale = targetNum(current.Net_Sale) + targetNum(row.Net_Sale); }
-    }
-    for (const row of sums.values()) { row.Short_fall = targetNum(row.Month_Target) > 0 && targetNum(row.Net_Sale) > 0 ? targetRound2(targetNum(row.Month_Target) - targetNum(row.Net_Sale)) : 0; row.Archive = targetNum(row.Month_Target) > 0 && targetNum(row.Net_Sale) > 0 ? targetRound2(targetNum(row.Net_Sale) / targetNum(row.Month_Target) * 100) : 0; }
-    const table = build(["Name", "Yearly_Trg", "Trg_Qtr1", "Trg_Qtr2", "Trg_Qtr3", "Trg_Qtr4", "Month_Target", "Net_Sale", "Short_fall", "Archive"], [...sums.values()], decimals);
-    sortRows(table, [(row) => textKey(row.Name)]);
-    return table;
-  }
-  const table = build(["SORTING_COL", "Name", "Yearly_Trg", "Trg_Qtr1", "Trg_Qtr2", "Trg_Qtr3", "Trg_Qtr4", "Month", "Month_perc", "Month_Target", "Net_Sale", "Short_fall", "Tot_Short", "Archive"], finished, decimals);
-  sortRows(table, [(row) => textKey(row.Name), (row) => textKey(row.SORTING_COL)]);
-  return table;
 }
 
 // ======================================================================================
