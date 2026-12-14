@@ -1038,7 +1038,7 @@ async function outstandingClearance(loader: Loader, plan: ReportPlan): Promise<R
     const found = await runReportSql(loader, frag(`SELECT ac.code AS code, ${columns} FROM ${db}ACCOUNT ac LEFT JOIN ${db}ADDON_DATA adata ON adata.code=ac.code WHERE ac.a_pos<>'D' AND ac.book=${partyBook}${codes.length > 0 ? ` AND ac.code IN (${codes.join(",")})` : ""}`));
     const matching: number[] = [];
     for (const row of found.rows) {
-      if (!Array.from({ length: levels }, (_, at) => addonIds[at].has(toText(row[`k${at}`]).trim())).every(Boolean)) continue;
+      if (!Array.from({ length: levels }, (_, at) => addonIds[at].has(toText(row[`k${at}`]).trim() || "0")).every(Boolean)) continue;
       matching.push(Number(row.code));
       addonOf.set(Number(row.code), [0, 1, 2, 3].map((at) => (at < levels && row[`a${at}`] !== null && row[`a${at}`] !== undefined ? toText(row[`a${at}`]) : null)));
     }

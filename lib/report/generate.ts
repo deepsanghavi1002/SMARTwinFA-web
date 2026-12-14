@@ -9,6 +9,7 @@ import { pgFragment, setBooksValueInString, setupSelect } from "./sqlText";
 
 export { pgFragment };
 import type { ControlItem, ReportSelection } from "./types";
+import { withChildValues } from "../master-program/addon-tree";
 
 /**
  * Report_Combine.GenerateReport up to the procedure call: the checks it makes on the selection,
@@ -263,7 +264,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
     reportKey, formating: "", closingNeeded: false, from, upto, dateField: "", queryStart: "", queryEnd: "", from_: "", where: "", groupBy: "", orderBy: "",
     checkQuery: "", filterText: "", sortingText: "", seriesText: "", acAddonRelate: "", prodAddonRelate: "", acAddonRepdefa: "", prodAddonRepdefa: "", addonEntryPos: "", addonMasterPos: "",
     selectKey: ["", "", "", "", ""], targetGroup: null, selectBookKey: "", selectScheduleKey: "", selectIdoptKey: "",
-    headingAddon: ["", "", "", ""], selectedAddon: ["", "", "", ""], addon: ["", "", "", ""], text: ["", "", "", "", "", "", "", "", "", ""],
+    headingAddon: ["", "", "", ""], selectedAddon: ["", "", "", ""], addon: ["", "", "", ""], treeGroups: [], treeColumns: [], addonCaptions: [], blankAddons: [], text: ["", "", "", "", "", "", "", "", "", ""],
     filterId: "", book: -1, againstBook: -1, fcValue: Number(firstValue) || 0, fcText: firstText, database: `${schema}.`, prvDatabase: "", openingFrom: "",
     slabKey: 0, slabsKey: "", slabsCount: 0, slabText: "", tarikh1: session.tarikh1, tarikh2: session.tarikh2, yearId: session.yearId,
     userMachineNo: String(session.userNo), userNo: String(session.userNo), licence: session.licence, companyKey: session.companyKey,
@@ -567,9 +568,25 @@ export async function planReport(loader: Loader, reportName: string, selection: 
         // An addon group: the ticked addon subs of that addon field.
         const fieldSave = group.extra[1].trim().replace(/ /g, "_");
         if (!/^[A-Za-z0-9_]+$/.test(fieldSave)) throw new ReportRefusal(`Addon ${group.text} has an invalid field name`);
-        const ticked = tickedOf("C1HelpAddon").filter((key) => key.split("|")[0] === group.value).map((key) => key.split("|")[1] ?? "");
+        let ticked = tickedOf("C1HelpAddon").filter((key) => key.split("|")[0] === group.value).map((key) => key.split("|")[1] ?? "");
         if (ticked.length === 0) { failures += ` - Minimum One ${caption} Should Be Selected To Generate Report\n`; continue; }
         if (reportKey === 152) call.targetGroup = { kind: "ADDON", fieldKey: Number(group.value), fieldSave, relate: group.extra[2].toUpperCase(), keys: ticked };
+        // A tree value stands for everything under it. Targets (152) are kept per value, so there the ticks stay as they are.
+        let everyTicked = false;
+        if (reportKey !== 152) {
+          const own = ticked;
+          ticked = await withChildValues(loader.client, session.companySchema, ticked);
+          // Every value ticked: those with no value are wanted too, so the report tallies with one not grouped on this addon.
+          const values = (await loader.client.query(`SELECT sub_code::text AS k FROM ${session.companySchema}.addon_sub WHERE para_id = $1 AND COALESCE(sub_pos, '') <> 'D'`, [Number(group.value)])).rows as { k: string }[];
+          const picked = new Set(own);
+          everyTicked = values.length > 0 && values.every((value) => picked.has(value.k));
+          // A tree addon with levels under the ticked values is subtotalled level by level (treeLevels.ts).
+          const nextSlot = call.headingAddon.findIndex((heading) => heading === "");
+          if (nextSlot >= 0) {
+            call.treeGroups.push({ slot: nextSlot, ticked: own });
+            if (everyTicked) call.blankAddons.push({ slot: nextSlot, name: group.text.trim() });
+          }
+        }
         if (!isWhereBlank()) {
           if (otherGroup || otherAddon) where += " and ";
           else { where += " and ("; addBracket = true; }
@@ -612,7 +629,8 @@ export async function planReport(loader: Loader, reportName: string, selection: 
           call.headingAddon[slot] = ` ${alias}.txt_${fieldSave} as "${fieldSave}"`;
           call.selectedAddon[slot] = ` ${alias}.txt_${fieldSave} as "SMART_SELECTED_ADDON${slot + 1}"`;
         }
-        const keys = `(${ticked.map((key) => keyLiteral(key, true)).join(",")})`;
+        // The 0 first stands for "no value": runReportSql reads a key column with no value as 0 for such a list.
+        const keys = `(${everyTicked ? "0," : ""}${ticked.map((key) => keyLiteral(key, true)).join(",")})`;
         const keySlot = call.selectKey.findIndex((key) => key === "");
         if (keySlot >= 0) call.selectKey[keySlot] = keys;
         where += keys;
@@ -684,6 +702,9 @@ export async function planReport(loader: Loader, reportName: string, selection: 
       else sorting = `${groups} || to_char(${dateColumn}, 'YYYYMMDD') || '   P'`;
       fixColumns.set("SORTING_COL", sorting.replace(/bs\.bs_desc/gi, "bs.bs_code || ' ' || bs.bs_desc"));
     }
+    // A party with no value on a ticked addon: one NULL part would make its whole key NULL and mix such parties' rows.
+    const sortKey = fixColumns.get("SORTING_COL");
+    if (sortKey !== undefined) fixColumns.set("SORTING_COL", sortKey.replace(/\b(\w+\.txt_\w+)\b/gi, "COALESCE($1, '')"));
   }
 
   // The sort's order by, hidden columns and where (with its runtime boxes' text).

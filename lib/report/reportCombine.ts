@@ -7,6 +7,7 @@ import type { ReportPlan } from "./generate";
 import { buildOutput } from "./output";
 import { formattedReport } from "./reportFormating";
 import { standardReport } from "./reportStandard";
+import { applyTreeLevels } from "./treeLevels";
 import type { ReportOutput, ReportSelection } from "./types";
 
 /**
@@ -22,7 +23,9 @@ import type { ReportOutput, ReportSelection } from "./types";
 export async function runReport(loader: Loader, reportName: string, selection: ReportSelection): Promise<ReportOutput> {
   const started = Date.now();
   const plan = await planReport(loader, reportName, selection);
-  return buildOutput(loader, plan, await reportTable(loader, plan), started);
+  const table = await reportTable(loader, plan);
+  await applyTreeLevels(loader, plan, table);
+  return buildOutput(loader, plan, table, started);
 }
 
 /** The procedure GenerateReport calls: SP_REPORT_FORMATING for a format other than the first, else SP_REPORT_STANDARD. */

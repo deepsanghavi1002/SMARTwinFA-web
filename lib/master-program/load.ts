@@ -11,6 +11,7 @@ import { applyPermission, getPermission, readPw, toInt, toText } from "./legacy"
 import { columnName, replaceSessionValues, setDataBaseName } from "./sql";
 import { GST_START_DATE, readRights, SETUP_SCHEMA } from "./session";
 import { comboLabel, rowLabel } from "../combo-label";
+import { treeListQuery } from "./addon-tree";
 import type { MasterSession } from "./session";
 import type { AddRow, ComboKind, ComboOption, GroupLoad, GroupState, ProgramDefinition, UpdateColumn, UpdateRecord } from "./types";
 
@@ -503,7 +504,7 @@ async function addonRecordAdd(loader: Loader, rows: BodyRow[], addon: AddonState
             sql += ` order by ${replaceSessionValues(row.combo_fixorder.trim(), loader.session)}`;
             sql = await ctrl(loader, sql, { ...context, masterGrid: false });
           }
-          row.combo_fixquery = sql;
+          row.combo_fixquery = await treeListQuery(loader.client, loader.session.companySchema, toInt(field(addonField, "fiel_key")), sql);
         }
       }
     }
@@ -568,7 +569,7 @@ async function comboOptions(loader: Loader, row: ProgramBodySetup, group: GroupS
       if (row.combo_query.trim() === "") return { options: null, disable: false, firstValue: null };
       const queryRow = (await loader.readTable(`SELECT * FROM ${SETUP_SCHEMA}.query_table WHERE query_prog_id = $1`, [row.combo_query]))?.[0];
       if (!queryRow) return { options: null, disable: false, firstValue: null };
-      const sql = toText(field(queryRow, "query_string")).split("|sys.user_no|").join(String(loader.session.userNo)).split("|sys.entry_id|").join("0");
+      const sql = toText(field(queryRow, "query_string")).split("|sys.user_no|").join(String(loader.session.userNo)).split("|sys.entry_id|").join("0").split("|sys.firstcombovalue|").join(String(toInt(group.firstCombo.value)));
       const rows = await loader.readTable(sql);
       if (!rows) return { options: null, disable: false, firstValue: null };
       const options = blank(optionsFrom(rows, toText(field(queryRow, "combo_displaymember")), toText(field(queryRow, "combo_valuemember")), toText(field(queryRow, "combo_otherfld_lst")).trim()));

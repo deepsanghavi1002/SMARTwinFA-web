@@ -345,7 +345,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
   for (const column of columns) column.caption = column.caption.replace(/\|/g, "").replace(/\s+/g, " ").trim();
 
   // Columns removed or hidden after the subtotals (the C# does this once the grid is built).
-  const removed = new Set(["SORTING_FIELD", "SORTING_DATE", "SMART_NAME", "AC_CODE", "PROD_ID", "SMART_SORTING_NAME", "OUT_KEY", "SR_NO", "LVLHEAD", "SMART_SELECTED_ADDON1", "SMART_SELECTED_ADDON2", "SMART_SELECTED_ADDON3", "SMART_SELECTED_ADDON4", "SMART_SELECTED_SCHDULE", "RECPSELE_DATE", "SMART_PROD_DESC", "SMAN_KEY", "COLLECTION_KEY"]);
+  const removed = new Set(["SORTING_FIELD", "SORTING_DATE", "SMART_NAME", "AC_CODE", "PROD_ID", "SMART_SORTING_NAME", "OUT_KEY", "SR_NO", "LVLHEAD", "SMART_SELECTED_ADDON1", "SMART_SELECTED_ADDON2", "SMART_SELECTED_ADDON3", "SMART_SELECTED_ADDON4", "SMART_SELECTED_ADDON5", "SMART_SELECTED_ADDON6", "SMART_SELECTED_ADDON7", "SMART_SELECTED_ADDON8", "SMART_SELECTED_SCHDULE", "RECPSELE_DATE", "SMART_PROD_DESC", "SMAN_KEY", "COLLECTION_KEY"]);
   if (reportKey !== 7 && reportKey !== 42) removed.add("BUDGET");
   if (reportKey === 5 && ["DETAIL"].includes(plan.call.filterText.toUpperCase()) && call.sortingText === "Party Wise") removed.add("NAME");
   const alwaysHidden = new Set(["ROW_DATA_TYPE", "SMART_SELECTED_PRODUCT", "SMART_LED_KEY", "BOOK", "SMART_PROCESS_KEY", "SMART_IMAGE_ENT_KEY", "LMASTER_ID", "LOG_CODE", "LOG_FIRST", "LSMALL_PKV"]);
@@ -436,7 +436,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
       const row = rows[index];
       // The journal's SP builds no heading rows (the ledger's and day book's do): a heading for each group that starts here, outermost first.
       if ((reportKey === 2 || (reportKey === 3 && plan.call.checkQuery.includes("CHK_GRPASHD,"))) && table.name("NAME")) {
-        const headingTypes: Record<string, string> = { SMART_NAME: "AC", SMART_SELECTED_BOOK: "BOOK", SMART_SELECTED_SCHDULE: "SCHEDULE", SMART_SELECTED_ADDON1: "ADDON_1", SMART_SELECTED_ADDON2: "ADDON_2", SMART_SELECTED_ADDON3: "ADDON_3", SMART_SELECTED_ADDON4: "ADDON_4" };
+        const headingTypes: Record<string, string> = { SMART_NAME: "AC", SMART_SELECTED_BOOK: "BOOK", SMART_SELECTED_SCHDULE: "SCHEDULE", SMART_SELECTED_ADDON1: "ADDON_1", SMART_SELECTED_ADDON2: "ADDON_2", SMART_SELECTED_ADDON3: "ADDON_3", SMART_SELECTED_ADDON4: "ADDON_4", SMART_SELECTED_ADDON5: "ADDON_5", SMART_SELECTED_ADDON6: "ADDON_6", SMART_SELECTED_ADDON7: "ADDON_7", SMART_SELECTED_ADDON8: "ADDON_8" };
         const previous = rows[index - 1];
         const changed = groupColumns.findIndex((_, level) => previous === undefined || key(previous, level) !== key(row, level));
         if (changed >= 0) {
@@ -457,6 +457,8 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
         if (next !== undefined && key(next, level) === key(row, level)) continue;
         // A group's heading row has no value for the groups inside it yet: nothing to subtotal there (it showed as "Subtotal For :" of nothing, 0.00).
         if (/^(ADDON_[0-9]|BOOK|SCHEDULE)$/.test(toText(table.get(row, "ROW_DATA_TYPE")).toUpperCase()) && cellString(row[groupColumns[level]]) === "") continue;
+        // A party tagged higher up the tree has nothing at this level: no subtotal of nothing, and nothing carried on.
+        if (call.treeColumns.includes(groupColumns[level]) && cellString(row[groupColumns[level]]) === "") { reset(level); continue; }
         const values: Record<string, unknown> = {};
         for (const column of [...sumColumns, ...oldest]) values[column] = sums[level].get(column) ?? 0;
         drCrWise(values);
@@ -527,7 +529,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
   // A group's heading carries as many stars as its subtotal does (the outermost group one, the next two ...), so the two can be matched by eye.
   const headingLevel: Record<string, number> = {};
   if (subtotalsWanted && flag(properties, "subtotal_req")) {
-    const typeOf: Record<string, string> = { SMART_NAME: "AC", SMART_SELECTED_BOOK: "BOOK", SMART_SELECTED_SCHDULE: "SCHEDULE", SMART_SELECTED_ADDON1: "ADDON_1", SMART_SELECTED_ADDON2: "ADDON_2", SMART_SELECTED_ADDON3: "ADDON_3", SMART_SELECTED_ADDON4: "ADDON_4" };
+    const typeOf: Record<string, string> = { SMART_NAME: "AC", SMART_SELECTED_BOOK: "BOOK", SMART_SELECTED_SCHDULE: "SCHEDULE", SMART_SELECTED_ADDON1: "ADDON_1", SMART_SELECTED_ADDON2: "ADDON_2", SMART_SELECTED_ADDON3: "ADDON_3", SMART_SELECTED_ADDON4: "ADDON_4", SMART_SELECTED_ADDON5: "ADDON_5", SMART_SELECTED_ADDON6: "ADDON_6", SMART_SELECTED_ADDON7: "ADDON_7", SMART_SELECTED_ADDON8: "ADDON_8" };
     groupColumns.forEach((column, level) => { const type = typeOf[column.toUpperCase()]; if (type) headingLevel[type] = level; });
   }
   if (salesmanGroups) headingLevel.ADDON_1 = 0;
@@ -655,19 +657,22 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
   const styles = await readStyles(loader);
   const levelColours: Record<string, string> = { ...styles.levels };
   groupColumns.forEach((column, level) => {
-    const colour = { SMART_NAME: styles.named.str_color_account, SMART_SELECTED_BOOK: styles.named.str_color_book, SMART_SELECTED_ADDON1: styles.named.str_color_addon1, SMART_SELECTED_ADDON2: styles.named.str_color_addon2, SMART_SELECTED_ADDON3: styles.named.str_color_addon3, SMART_SELECTED_ADDON4: styles.named.str_color_addon4 }[column.toUpperCase()];
+    const colour = { SMART_NAME: styles.named.str_color_account, SMART_SELECTED_BOOK: styles.named.str_color_book, SMART_SELECTED_ADDON1: styles.named.str_color_addon1, SMART_SELECTED_ADDON2: styles.named.str_color_addon2, SMART_SELECTED_ADDON3: styles.named.str_color_addon3, SMART_SELECTED_ADDON4: styles.named.str_color_addon4, SMART_SELECTED_ADDON5: styles.named.str_color_addon1, SMART_SELECTED_ADDON6: styles.named.str_color_addon2, SMART_SELECTED_ADDON7: styles.named.str_color_addon3, SMART_SELECTED_ADDON8: styles.named.str_color_addon4 }[column.toUpperCase()];
     if (colour) levelColours[String(level)] = colour;
   });
-  const headingColours: Record<string, string> = { AC: styles.named.str_color_account, ST: styles.named.str_color_account, BOOK: styles.named.str_color_book, SCHEDULE: styles.named.str_color_schedule, FT: "Pink", ...(reportKey === 17 ? { PRODUCT: levelColours["0"] ?? styles.named.str_color_account } : {}), ADDON_1: styles.named.str_color_addon1, ADDON_2: styles.named.str_color_addon2, ADDON_3: styles.named.str_color_addon3, ADDON_4: styles.named.str_color_addon4 };
+  const headingColours: Record<string, string> = { AC: styles.named.str_color_account, ST: styles.named.str_color_account, BOOK: styles.named.str_color_book, SCHEDULE: styles.named.str_color_schedule, FT: "Pink", ...(reportKey === 17 ? { PRODUCT: levelColours["0"] ?? styles.named.str_color_account } : {}), ADDON_1: styles.named.str_color_addon1, ADDON_2: styles.named.str_color_addon2, ADDON_3: styles.named.str_color_addon3, ADDON_4: styles.named.str_color_addon4, ADDON_5: styles.named.str_color_addon1, ADDON_6: styles.named.str_color_addon2, ADDON_7: styles.named.str_color_addon3, ADDON_8: styles.named.str_color_addon4 };
 
   // The group each heading row type stands for (an addon group is ADDON_1, ADDON_2 ... in tick order).
   const headingCaptions: Record<string, string> = {};
   let addons = 0;
   for (const group of plan.tickedGroups) {
     const name = group.text.trim();
-    if (Number(group.value) > 0) { addons += 1; headingCaptions[`ADDON_${addons}`] = name; }
+    if (Number(group.value) > 0) { if (call.addonCaptions.length === 0) { addons += 1; headingCaptions[`ADDON_${addons}`] = name; } }
     else headingCaptions[({ ACCOUNT: "AC", BOOK: "BOOK", SCHEDULE: "SCHEDULE" } as Record<string, string>)[name.toUpperCase()] ?? name.toUpperCase()] = name;
   }
+
+  // A tree group: each level by its own name (State, City ...).
+  call.addonCaptions.forEach((name, at) => { headingCaptions[`ADDON_${at + 1}`] = name || headingCaptions[`ADDON_${at + 1}`] || "Level " + (at + 1); });
 
   const elapsed = Math.round((Date.now() - started) / 1000);
   return {

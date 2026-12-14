@@ -147,6 +147,10 @@ function formatCell(value: string, format: string): string {
  * opening the account master at one account. The form then selects the book, shows the
  * account's row, and closes after the account is saved.
  */
+/** The list entry for a cell's text. Stored names may end in blanks ("Mumbai ") that the grid trims off, so those match too. */
+const listChoice = <T extends { text: string }>(options: readonly T[], text: string): T | undefined =>
+  options.find((candidate) => candidate.text === text) ?? options.find((candidate) => candidate.text.trim() === text.trim());
+
 export function MasterProgram({ programName, menuShortName, title, onClose, zoomAccode = 0, zoomBook = 0 }: { programName: string; menuShortName: string; title: string; onClose: () => void; zoomAccode?: number; zoomBook?: number }) {
   const selection = useStartupSelection();
   const [def, setDef] = useState<ProgramDefinition | null>(null);
@@ -926,7 +930,7 @@ Discard the changes?`, "Discard Changes", ["Yes", "No"], "No")) !== "Yes") retur
     // ---- C1dg_UpdateGrid_AfterEdit
     let nextBackup = backup[row];
     if (column.options && (column.comboKind === "Q" || column.comboKind === "X")) {
-      const option = column.options.find((candidate) => candidate.text === text);
+      const option = listChoice(column.options, text);
       const id = option && option.value !== "" && text.toLowerCase() !== "(blank)" && toInt(option.value) > 0 ? option.value : text === "(blank)" ? "" : undefined;
       if (id !== undefined) {
         setBackupCell(row, column.key, id);
@@ -1790,7 +1794,7 @@ Discard the changes?`, "Discard Changes", ["Yes", "No"], "No")) !== "Yes") retur
     // ---- C1dg_MasterGrid_AfterEdit
     let fieldComboValue = row.fieldComboValue;
     if ((row.comboKind === "Q" || row.comboKind === "X") && row.options) {
-      const option = row.options.find((candidate) => candidate.text === text);
+      const option = listChoice(row.options, text);
       if (option && text.toLowerCase() !== "(blank)" && toInt(option.value) > 0) fieldComboValue = option.value;
     }
     const caseName = row.setup.style_case.toUpperCase();

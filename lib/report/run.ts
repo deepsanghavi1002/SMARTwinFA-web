@@ -15,7 +15,8 @@ export async function runReportSql(loader: Loader, sql: string, params: unknown[
   const name = `rp${++savepoints}`;
   await loader.client.query(`SAVEPOINT ${name}`);
   try {
-    const result = await loader.client.query(sql, params);
+    // An addon list that starts with 0 takes in the rows with no value (generate.ts), which SQL's IN would leave out.
+    const result = await loader.client.query(sql.replace(/\b([A-Za-z_]\w*\.key_\w+)\s+in\s*\(0,/gi, "coalesce($1,0) in (0,"), params);
     await loader.client.query(`RELEASE SAVEPOINT ${name}`);
     return { fields: result.fields, rows: result.rows };
   } catch (error) {
