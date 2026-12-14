@@ -569,10 +569,9 @@ This cannot be undone. Are you sure you want to continue?`, "Auto Billing Genera
   }, [autoGo]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  /** The selection as the screen first opened it: the first combo, the dates, the groups, every help un-ticked, the options and lists at their defaults. */
+  /** The selection as the screen first opened it, but for the first combo (the report last run stays picked): the dates, the groups, every help un-ticked, the options and lists at their defaults. */
   const clearSelection = () => {
     if (!def) return;
-    setFirst(def.firstCombo.options[0]?.value ?? "");
     const lastDates = readLastDates(def.dates);
     setFrom(def.dates.fromLast && lastDates ? lastDates.from : def.dates.from);
     setUpto(def.dates.uptoLast && lastDates ? lastDates.upto : def.dates.upto);

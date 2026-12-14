@@ -11,6 +11,7 @@ import type { GroupState } from "./types";
 import { cloudPushFor, replicateAdd, replicateEdit } from "./replicate";
 import type { CloudPush } from "./replicate";
 import { cleanMainValue, isMainField } from "./main-field";
+import { checkAndLogParent, hasChildValues, levelInUse, levelSaveError, parentOf, TREE_LEVEL_PROGRAM } from "./addon-tree";
 
 /**
  * Btn_Master_AddSave_Click, Btn_Master_EditSave_Click and Selected_RowDelete.
@@ -74,8 +75,8 @@ type SaveRow = {
   valueDependOn: string;
 };
 
-const SYSTEM_TABLE_PROGRAMS_ADD = [20, 30, 37, 52];
-const SYSTEM_TABLE_PROGRAMS_EDIT = [20, 30, 34, 37, 52];
+const SYSTEM_TABLE_PROGRAMS_ADD = [20, 30, 37, 52, TREE_LEVEL_PROGRAM];
+const SYSTEM_TABLE_PROGRAMS_EDIT = [20, 30, 34, 37, 52, TREE_LEVEL_PROGRAM];
 
 export type SaveResult = Readonly<{
   ok: boolean;
@@ -474,7 +475,7 @@ export async function addSave(client: Client, loader: Loader, request: AddSaveRe
     return { ok: true, message: dryRun ? "Checked: the save would succeed (nothing was written)." : "Master saved", statements, keys: pkTable, dryRun, warnings: loader.warnings, ...(cloud ? { cloud } : {}) };
   } catch (error) {
     await client.query("ROLLBACK TO SAVEPOINT master_add");
-    return { ok: false, message: `Error while Saving, Error Message ${error instanceof Error ? error.message : String(error)}`, statements, dryRun, warnings: loader.warnings };
+    return { ok: false, message: `Error while Saving, Error Message ${levelSaveError(error instanceof Error ? error.message : String(error))}`, statements, dryRun, warnings: loader.warnings };
   }
 }
 
@@ -1010,12 +1011,16 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
           if (fieldValue !== "" && fieldName !== "") {
             emit(columnName(fieldName), fieldValue);
           }
+          // The addon key beside its name: only the picked id may go into the statement, never the name itself.
+          if (extraValue !== "" && !/^(\d+|null)$/i.test(extraValue)) throw new Error("A value was not picked from its list. Cancel the change and pick it from the list again.");
           if (extraValue !== "") emit(extraName, extraValue);
         }
 
         let query = "";
         if (boolRunUpdate && !boolRunAdd && whereCount > 0) {
-          if (updates.length > 0) query = `UPDATE ${schema}.${table.toLowerCase()} SET ${updates.join(",")}${where === " where " ? "" : where}`;
+          // A level is removed only when its row is marked for deletion, never because nothing changed.
+          if (programId === TREE_LEVEL_PROGRAM && record.deleted) query = `DELETE FROM ${SYSTEM_SCHEMA}.${table.toLowerCase()} WHERE ${columnName(keyField)}=${pkTable[i] ?? 0}`;
+          else if (updates.length > 0) query = `UPDATE ${schema}.${table.toLowerCase()} SET ${updates.join(",")}${where === " where " ? "" : where}`;
           else if ([20, 30, 34, 52].includes(programId)) query = `DELETE FROM ${SYSTEM_SCHEMA}.${table.toLowerCase()} WHERE ${columnName(keyField)}=${pkTable[i] ?? 0}`;
           else if ((programId === 18 || programId === 31) && boolRunDelete) query = `DELETE FROM ${session.companySchema}.${table.toLowerCase()} WHERE ${columnName(keyField)}=${pkTable[i] ?? 0}`;
         }
@@ -1074,6 +1079,11 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
           throw new Error("Master unable to Save Another User Already Save... Save not successful");
         }
       }
+      // Addon tree: checked again here, since the screen's delete check is only as fresh as the grid.
+      if (programId === TREE_LEVEL_PROGRAM && record.deleted && await levelInUse(client, toInt(valueOf("level_id")))) throw new Error("Level Is In Use, So Deletion of Master Not allowed...");
+      const treeValue = programId === 2 ? toInt(valueOf("sub_code")) : 0;
+      if (record.deleted && treeValue > 0 && await hasChildValues(client, session.companySchema, treeValue)) throw new Error("Child Record Found, So Deletion of Master Not allowed...");
+      const parentBefore = treeValue > 0 && !record.deleted ? await parentOf(client, session.companySchema, treeValue) : null;
       const changeWatch = !boolRunDelete && !record.deleted && (programId === 14 || programId === 8) ? await addonChangeBefore(client, session.companySchema, programId, programId === 14 ? (pkTable[0] ?? 0) : productId) : null;
       for (const raw of queries) {
         if (!raw) continue;
@@ -1087,6 +1097,7 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
         await runStatement(client, sql);
       }
       if (changeWatch) statements.push(...await addonChangeAfter(client, changeWatch));
+      if (parentBefore !== null) statements.push(...await checkAndLogParent(client, session.companySchema, treeValue, parentBefore));
       if (session.flags.logFileSpecial) statements.push(...await specialLog(loader, programId, request, prepared, pkTable[0] ?? 0, { kind: "update", tableName: grid.updateTables[0] ?? "", deleted: record.deleted, values: record.values, shown: shownSource }));
       if (!boolRunDelete) {
         const copy = { programId, group: request.group, partyName, productName };
@@ -1101,7 +1112,7 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
     return { ok: true, message: dryRun ? "Checked: the save would succeed (nothing was written)." : "Master saved", statements, keys, dryRun, warnings: loader.warnings, ...(cloud ? { cloud } : {}) };
   } catch (error) {
     await client.query("ROLLBACK TO SAVEPOINT master_edit");
-    return { ok: false, message: `Error while Saving, Error Message ${error instanceof Error ? error.message : String(error)}`, statements, dryRun, warnings: loader.warnings };
+    return { ok: false, message: `Error while Saving, Error Message ${levelSaveError(error instanceof Error ? error.message : String(error))}`, statements, dryRun, warnings: loader.warnings };
   }
 }
 

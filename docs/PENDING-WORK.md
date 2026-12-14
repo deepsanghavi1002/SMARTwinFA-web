@@ -527,3 +527,8 @@ rishabh_plastic27_old on 2026-11-24 (versions 1 to 5).
 - [ ] Not browser-tested end to end (OK would commit on the live data). Entry Product Transfer (60) and Voucher Renumber (61) are the same kind of action, not ported.
 - [x] Entry Product Transfer (60) ported 2026-10-29 the same way (`planProductTransfer` in lib/report/accountTransfer.ts, SP_FRT_RPT_ENTRY_PTOD_TRF; re-post = Product block). Dry run: `.scratch/ptrf-dry.ts <from> <to> [from upto] [repost]`. Not browser-tested. Voucher Renumber (61) still not ported.
 - [x] Voucher Renumber (61, UTILITY > Voucher Renumber, SP_FRT_RPT_VOUCHER_RENUMBER) ported 2026-10-29 (`planVoucherRenumber`, same file). Web differences: numeric max before the first date, expense book of licence 21 reads DOC_NO, one series required (All refused), date ties by LED_KEY. Dry run: `.scratch/renum-dry.ts <bookAccountCode> <series> [from upto]`. Not browser-tested. Stock-process books (BOOK_ACTUAL N) branch written but not dry-run (no such book in the combo here).
+
+## Addon tree (2026-12-14)
+- Year / company transfer does not carry addon_sub.parent_id and level_id (parent_id needs remapping).
+- Party / product value pickers do not show the tree path. In reports a ticked tree value now covers all under it (not the Target report, 152), and subtotals run by level (lib/report/treeLevels.ts). Formats that never group by Area (Ledger Month, Ageing Summary) show none; Create Group does not add the levels.
+- All values of an addon ticked: rows with none show last as "(No <addon>)". Tally checked on Ledger, Trial Balance, Ageing, Outstanding Clearance, Daybook; product / stock / register reports and product and entry addons not checked.

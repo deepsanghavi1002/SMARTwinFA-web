@@ -564,7 +564,15 @@ async function ageing(loader: Loader, plan: ReportPlan, company?: { short: strin
 
   // The parties: those ticked (or, with an addon group, those that have bills).
   const ticked = call.selectKey[4].replace(/[()]/g, "").split(",").map((code) => Number(code.trim())).filter((code) => Number.isFinite(code) && code > 0);
-  const codes = ticked.length > 0 ? ticked : [...new Set(bills.rows.map((row) => Number(row[bills.fields.find((field) => field.name.toLowerCase() === "ac_code")?.name ?? "ac_code"])))];
+  let codes = ticked.length > 0 ? ticked : [...new Set(bills.rows.map((row) => Number(row[bills.fields.find((field) => field.name.toLowerCase() === "ac_code")?.name ?? "ac_code"])))];
+  // A ticked addon (Area ...) limits the ticked parties too: one outside it has no bills here, yet would still be listed by its balance.
+  const inAddon = [0, 1, 2, 3].filter((at) => /^\(\s*\d+(\s*,\s*\d+)*\s*\)$/.test(call.selectKey[at].trim()) && /^adata\.txt_/i.test(call.addon[at].trim()))
+    .map((at) => ` AND ${call.addon[at].trim().replace(/^adata\.txt_/i, "adata.key_")} IN ${call.selectKey[at].trim()}`).join("");
+  if (ticked.length > 0 && inAddon !== "") {
+    const within = await runReportSql(loader, frag(`SELECT ac.code AS code FROM ${db}ACCOUNT ac JOIN ${db}ADDON_DATA adata ON adata.code = ac.code WHERE ac.code IN (${codes.join(",")})${inAddon}`));
+    const keep = new Set(within.rows.map((row) => Number(row.code)));
+    codes = codes.filter((code) => keep.has(code));
+  }
   if (codes.length === 0) throw new ReportRefusal("No Records Found", "No Data");
   const list = codes.join(",");
 
@@ -1323,7 +1331,8 @@ const SUBLED = "SUBLED";
 const SERIES_FILTER = " and (left(led.DOC_SERIES,2)='MS' or left(led.DOC_SERIES,2)='RD' or left(led.DOC_SERIES,2)='AI' or left(led.DOC_SERIES,2)='AL' or left(led.DOC_SERIES,2)='RG' or left(led.DOC_SERIES,2)='HC' or left(led.DOC_SERIES,3)='ADC')";
 
 /** A group's term in a sorting string: the schedule sorts by its code first. */
-const sortingTerm = (group: string) => (group.toUpperCase() === "BS.BS_DESC" ? `BS.BS_CODE || ' ' || ${group}` : group);
+// An addon text with no value is blank in the key, as one NULL part would make the whole key NULL and mix the parties.
+const sortingTerm = (group: string) => (group.toUpperCase() === "BS.BS_DESC" ? `BS.BS_CODE || ' ' || ${group}` : /\.txt_/i.test(group) ? `COALESCE(${group}, '')` : group);
 
 async function ledger(loader: Loader, plan: ReportPlan): Promise<ResultTable> {
   const { session } = loader;
@@ -1614,11 +1623,12 @@ async function ledger(loader: Loader, plan: ReportPlan): Promise<ResultTable> {
       const paraId = (await runReportSql(loader, `SELECT para_id FROM ${db}ADDON_SUB WHERE sub_code IN ${call.selectKey[index]} LIMIT 1`)).rows[0]?.para_id;
       const fieldName = toText((await runReportSql(loader, `SELECT fiel_save FROM ${db}ADDON_FLD WHERE fiel_key = $1`, [paraId ?? 0])).rows[0]?.fiel_save);
       if (!/^[A-Za-z0-9_]+$/.test(fieldName)) continue;
-      const data = await accountOf(`SELECT code, txt_${fieldName} AS value, to_jsonb(ad) ->> 'key_${fieldName.toLowerCase()}' AS key FROM ${db}addon_data ad WHERE code = ANY($1::int[])`);
+      const data = await accountOf(`SELECT code, COALESCE(txt_${fieldName}, '') AS value, to_jsonb(ad) ->> 'key_${fieldName.toLowerCase()}' AS key FROM ${db}addon_data ad WHERE code = ANY($1::int[])`);
       for (const type of ["AC", "CLOSING"]) {
         for (const row of headingRows(type)) {
           const value = data.get(String(table.get(row, "AC_CODE")));
-          if (value) table.set(row, `SMART_SELECTED_ADDON${index + 1}`, value.value);
+          // An account with no addon row (Cash, Sales ...) is blank here, not NULL, which would lose its place.
+          table.set(row, `SMART_SELECTED_ADDON${index + 1}`, value?.value ?? "");
         }
         for (const row of headingRows(type)) {
           const parts: unknown[] = [];

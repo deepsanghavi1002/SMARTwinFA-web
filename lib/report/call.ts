@@ -44,6 +44,12 @@ export type ReportCall = {
   /** @var_heading_addon1-4, @var_selected_addon1-4, @var_addon1-4. */
   headingAddon: [string, string, string, string];
   selectedAddon: [string, string, string, string];
+  /** Tree addons ticked: the group slot and the values ticked. applyTreeLevels (treeLevels.ts) sets the two below. */
+  treeGroups: { slot: number; ticked: string[] }[];
+  treeColumns: string[];
+  addonCaptions: string[];
+  /** Addon groups with every value ticked: parties / products with no value come too, as "No <addon>". */
+  blankAddons: { slot: number; name: string }[];
   addon: [string, string, string, string];
   /** @var_text1 .. 10: values typed in the sort's runtime boxes. */
   text: string[];

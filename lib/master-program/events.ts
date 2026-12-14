@@ -7,6 +7,7 @@ import { replaceSessionValues, blankCoalesceAsText } from "./sql";
 import { SETUP_SCHEMA } from "./session";
 import type { GroupState } from "./types";
 import { isMainField } from "./main-field";
+import { hasChildValues, levelInUse, TREE_LEVEL_PROGRAM } from "./addon-tree";
 
 /**
  * The parts of the grid events that need the database: what C1dg_UpdateGrid_BeforeEdit,
@@ -367,8 +368,12 @@ export async function helpGrid(loader: Loader, request: Omit<EventRequest, "row"
 
 export async function deleteBlocked(loader: Loader, programId: number, group: GroupState, record: Readonly<Record<string, string>>, rowIndex: number): Promise<string> {
   const { session } = loader;
-  if (!(programId === 2 && session.licence === 59)) return "";
+  if (programId === TREE_LEVEL_PROGRAM) return await levelInUse(loader.client, toInt(record.level_id)) ? `Level Is In Use For Row No.${rowIndex}, So Deletion of Master Not allowed...` : "";
+  if (programId !== 2) return "";
   const subCode = toInt(record.sub_code);
+  // Addon tree: a value with values under it stays until they are moved or deleted.
+  if (await hasChildValues(loader.client, session.companySchema, subCode)) return `Child Record Found For Row No.${rowIndex}, So Deletion of Master Not allowed...`;
+  if (session.licence !== 59) return "";
   if (group.firstCombo.text.toUpperCase() === "COLOR") {
     if (await loader.readTable(`SELECT 1 FROM |sys.db|party_product WHERE color_id = $1 LIMIT 1`, [subCode])) return `Entry Found For Row No.${rowIndex}, So Deletion of Master Not allowed...`;
     if (await loader.readTable(`SELECT 1 FROM |sys.db|master_link WHERE ml_color_id = $1 LIMIT 1`, [subCode])) return `Entry Found For Row No.${rowIndex}, So Deletion of Master Not allowed...`;
