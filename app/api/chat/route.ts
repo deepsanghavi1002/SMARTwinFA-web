@@ -1,4 +1,5 @@
 import { requireOperator } from "@/lib/auth/request";
+import { onlineUsers } from "@/lib/chat/signals";
 import { listContacts, listMessages, markRead, sendMessage } from "@/lib/chat/store";
 import { resolveUserNo } from "@/lib/scheduler/store";
 
@@ -25,7 +26,11 @@ export async function GET(request: Request) {
   if (typeof me !== "number") return me;
   const url = new URL(request.url);
   const peer = Number(url.searchParams.get("peer") ?? "");
-  if (!Number.isInteger(peer) || peer <= 0) return Response.json({ contacts: await listContacts(me) }, { headers });
+  if (!Number.isInteger(peer) || peer <= 0) {
+    const online = await onlineUsers();
+    const contacts = (await listContacts(me)).map((contact) => ({ ...contact, online: online.has(contact.userNo) }));
+    return Response.json({ contacts }, { headers });
+  }
   const after = Number(url.searchParams.get("after") ?? "0");
   return Response.json({ messages: await listMessages(me, peer, Number.isInteger(after) && after > 0 ? after : 0) }, { headers });
 }

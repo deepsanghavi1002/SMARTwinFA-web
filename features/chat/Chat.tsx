@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatContact, ChatLine } from "../../lib/chat/store";
 import { useWindowActive } from "../ui/activeWindow";
 import { isMessageBoxOpen } from "../ui/MessageBox";
+import { sendFile } from "./transfers";
 
 /**
  * CHAT: one-to-one messages between users, laid out like a messaging app. The contact list is on the left; the conversation with the
@@ -91,6 +92,7 @@ export function Chat({ title, onClose }: { title: string; menuShortName?: string
   const [search, setSearch] = useState("");
   const lastId = useRef(0);
   const endRef = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const inFront = useWindowActive();
 
   // Escape closes the open conversation only: the right side goes back to "Choose a person to start a conversation". The Messages window
@@ -196,6 +198,14 @@ export function Chat({ title, onClose }: { title: string; menuShortName?: string
     }
   };
 
+  // A file goes straight to the other user's computer (transfers.ts); its progress shows in the bottom right corner.
+  const attach = async (file: File | undefined) => {
+    if (!file || !current) return;
+    setMessage("");
+    const problem = await sendFile(current.userNo, current.name, file);
+    if (problem) setMessage(problem);
+  };
+
   // Lines with a date separator before the first message of each day.
   const rows = useMemo(() => {
     const out: ({ kind: "day"; key: string; label: string } | { kind: "line"; key: number; line: ChatLine })[] = [];
@@ -242,10 +252,16 @@ export function Chat({ title, onClose }: { title: string; menuShortName?: string
               className={`chat-contact ${contact.userNo === peer ? "chat-contact-on" : ""}`}
               onClick={() => setPeer(contact.userNo)}
             >
-              <span className={`chat-avatar chat-avatar-${index % 4}`} aria-hidden="true">{initials(contact.name)}</span>
+              <span className={`chat-avatar chat-avatar-${index % 4}`} aria-hidden="true">
+                {initials(contact.name)}
+                {contact.online ? <span className="chat-dot" /> : null}
+              </span>
               <span className="chat-contact-text">
                 <span className="chat-contact-top">
-                  <span className="chat-contact-name">{contact.name}</span>
+                  <span className="chat-contact-who">
+                    <span className="chat-contact-name">{contact.name}</span>
+                    <span className={`chat-status ${contact.online ? "chat-status-online" : ""}`}>{contact.online ? "Online" : "Offline"}</span>
+                  </span>
                   {contact.lastAt ? <span className="chat-contact-time">{clock(contact.lastAt)}</span> : null}
                 </span>
                 <span className="chat-contact-bottom">
@@ -283,7 +299,10 @@ export function Chat({ title, onClose }: { title: string; menuShortName?: string
             <header className="chat-thread-head">
               <button type="button" className="chat-back" onClick={() => setPeer(null)} aria-label="Back to contacts">‹</button>
               <span className="chat-avatar" aria-hidden="true">{initials(current.name)}</span>
-              <strong>{current.name}</strong>
+              <span className="chat-peer">
+                <strong>{current.name}</strong>
+                <small className={current.online ? "chat-online" : ""}>{current.online ? "Online" : "Offline"}</small>
+              </span>
             </header>
 
             <div className="chat-lines" role="log" aria-live="polite">
@@ -310,6 +329,25 @@ export function Chat({ title, onClose }: { title: string; menuShortName?: string
                 void send();
               }}
             >
+              <input
+                ref={picker}
+                type="file"
+                hidden
+                onChange={(event) => {
+                  void attach(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="chat-attach"
+                disabled={!current.online}
+                title={current.online ? "Send a file (up to 100 MB)" : `${current.name} must have the application open to receive a file`}
+                aria-label="Send a file"
+                onClick={() => picker.current?.click()}
+              >
+                📎
+              </button>
               <textarea
                 aria-label="Message"
                 placeholder="Type a message"

@@ -507,6 +507,148 @@
   }
 }
 
+/* Who is online, and the attach button */
+.chat-avatar {
+  position: relative;
+}
+
+.chat-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #22c55e;
+}
+
+.chat-contact-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-status {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: 9px;
+  background: #eef1f6;
+  color: #6b7a93;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.chat-status-online {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.chat-peer {
+  display: grid;
+}
+
+.chat-peer small {
+  color: #6b7a93;
+  font-size: 12px;
+}
+
+.chat-peer small.chat-online {
+  color: #15803d;
+}
+
+.chat-attach {
+  width: 42px;
+  min-height: 42px;
+  border: 1px solid #dbe5f3;
+  border-radius: 14px;
+  background: #f7f9fd;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.chat-attach:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* File transfer cards (features/chat/FileTransfers.tsx), over whichever screen is open */
+.chat-transfers {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1200;
+  display: grid;
+  gap: 10px;
+  width: min(320px, calc(100vw - 32px));
+  max-height: 70vh;
+  overflow: auto;
+  font-family: var(--mx-font, "Segoe UI", Arial, sans-serif);
+  font-size: 13px;
+  color: #0f1f3d;
+}
+
+.chat-transfer {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid #d5e2f5;
+  border-left: 4px solid #2563eb;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 8px 28px rgba(15, 31, 61, 0.18);
+}
+
+.chat-transfer-done {
+  border-left-color: #16a34a;
+}
+
+.chat-transfer-failed {
+  border-left-color: #dc2626;
+}
+
+.chat-transfer-who {
+  font-weight: 700;
+}
+
+.chat-transfer-name {
+  overflow-wrap: anywhere;
+}
+
+.chat-transfer-name span,
+.chat-transfer-status {
+  color: #5b6b82;
+}
+
+.chat-transfer progress {
+  width: 100%;
+  height: 8px;
+}
+
+.chat-transfer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.chat-transfer-actions button {
+  padding: 5px 14px;
+  border: 1px solid #d5e2f5;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1d4ed8;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-transfer-actions button.chat-transfer-main {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+}
+
 /* With no conversation open, the empty state fills the whole card. */
 .chat-thread:has(> .chat-empty) {
   grid-template-rows: minmax(0, 1fr);

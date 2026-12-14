@@ -12,6 +12,7 @@ import "./chat.css";
 import "./responsive.css";
 import { MessageBoxHost } from "../features/ui/MessageBox";
 import { PopupNotifier } from "../features/notify/PopupNotifier";
+import { FileTransfers } from "../features/chat/FileTransfers";
 import { NoBrowserMenu } from "../features/ui/NoBrowserMenu";
 import { ClientErrorReporter } from "../features/ui/ClientErrorReporter";
 
@@ -75,6 +76,8 @@ export default function RootLayout({
         <MessageBoxHost />
         {/* Scheduled popup messages for the signed-in user (features/notify). */}
         <PopupNotifier />
+        {/* Files sent directly between users (features/chat). */}
+        <FileTransfers />
         <NoBrowserMenu />
       </body>
     </html>

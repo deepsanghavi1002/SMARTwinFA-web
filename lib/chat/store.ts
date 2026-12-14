@@ -5,7 +5,7 @@ import { query } from "../db.ts";
  * active operators in smart_system.user_master (not deleted: user_pos 'D').
  */
 
-export type ChatContact = { userNo: number; name: string; lastBody: string | null; lastAt: string | null; unread: number };
+export type ChatContact = { userNo: number; name: string; lastBody: string | null; lastAt: string | null; unread: number; online?: boolean };
 export type ChatLine = { id: number; mine: boolean; body: string; at: string; read: boolean };
 
 const MAX_BODY = 2000;

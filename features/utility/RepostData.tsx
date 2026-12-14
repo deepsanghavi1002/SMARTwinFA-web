@@ -89,8 +89,8 @@ export function RepostData({ menuShortName, title, onClose }: { menuShortName: s
         </ul>
         <footer className="rpd-foot">
           <span className="rpd-note">{busy ? <><span className="rpd-spin" aria-hidden="true" />Re-posting data, please wait…</> : `${count} of ${CHOICES.length} selected`}</span>
-          <button type="button" className="rpd-btn rpd-quit" disabled={busy} onClick={() => void quit()}><Icon name="quit" />Quit</button>
           <button type="button" className="rpd-btn rpd-ok" disabled={busy || count === 0} onClick={() => void post()}>{busy ? <span className="rpd-spin rpd-spin-white" aria-hidden="true" /> : <Icon name="save" />}Ok</button>
+          <button type="button" className="rpd-btn rpd-quit" disabled={busy} onClick={() => void quit()}><Icon name="quit" />Quit</button>
         </footer>
       </div>
     </div>

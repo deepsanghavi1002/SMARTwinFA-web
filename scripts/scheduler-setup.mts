@@ -28,7 +28,7 @@ if (fs.existsSync(envFile)) {
   }
 }
 
-const migrations = ["0003_smart_web_schedules.sql", "0004_smart_web_notifications.sql", "0005_smart_web_chat.sql"].map((name) =>
+const migrations = ["0003_smart_web_schedules.sql", "0004_smart_web_notifications.sql", "0005_smart_web_chat.sql", "0006_smart_web_chat_transfer.sql"].map((name) =>
   path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "db", "migrations", name),
 );
 
