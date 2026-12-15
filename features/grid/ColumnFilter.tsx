@@ -32,17 +32,22 @@ export function useColumnFilters() {
     setOpenFilter(key);
   }, [openFilter, filters]);
 
-  /** Apply: the draft becomes the column's filter. */
+  /**
+   * Apply: the draft becomes the column's filter. With text typed in the search box only the values it finds stay ticked (Excel's "Select all search results"):
+   * every value starts ticked, so typing 1000 and pressing Apply used to leave all the rows showing.
+   */
   const apply = useCallback((key: string, allValues: readonly string[], allColours: readonly string[] = []) => {
     if (!draft) return;
-    const next = filterFromDraft(draft, allValues, allColours);
+    const needle = search.trim().toLowerCase();
+    const found = needle ? draft.chosen.filter((value) => (value === "" ? "(blank)" : value).toLowerCase().includes(needle)) : draft.chosen;
+    const next = filterFromDraft({ ...draft, chosen: found }, allValues, allColours);
     setFilters((current) => {
       const copy = { ...current };
       if (next) copy[key] = next; else delete copy[key];
       return copy;
     });
     setOpenFilter(null);
-  }, [draft]);
+  }, [draft, search]);
 
   const clear = useCallback((key: string) => {
     setFilters((current) => { const copy = { ...current }; delete copy[key]; return copy; });

@@ -298,6 +298,8 @@ export function SmallEntry({ entryName, menuShortName, title, onClose }: { entry
     setGrid(null);
   }, [def, first, firstOptions]);
   const state = useCallback(() => ({ firstCombo: first, controls }), [first, controls]);
+  /** Similar / Alternate Product (51): a product linked to the main one (Link to Main = Yes) shows in its own colour. */
+  const linkedToMain = (record: Readonly<Record<string, string>> | undefined) => def?.entryId === 51 && String(record?.Tick ?? record?.tick ?? "").trim() === "Yes";
   /** The columns as the operator lays them out: order, hidden ones, widths, frozen ones (features/grid/useColumnLayout). */
   const setupColumns = useMemo(() => grid?.columns.filter((column) => column.visible) ?? [], [grid]);
   /** Freeze / Unfreeze on the right-click menu: how many columns are frozen until a new grid is shown (else the setup's). */
@@ -1418,7 +1420,7 @@ export function SmallEntry({ entryName, menuShortName, title, onClose }: { entry
                 const position = startIndex + offset;
                 const record = records[index];
                 return (
-                  <div key={index} className={`mp-row ${position % 2 ? "mp-alt" : ""} ${position === cursor.row ? "mp-current-row" : ""} ${edited.has(index) ? "mp-edited" : ""} ${inSelection(position) ? "mp-selected" : ""}`} style={{ top: (position + 1) * ROW_HEIGHT }}>
+                  <div key={index} className={`mp-row ${position % 2 ? "mp-alt" : ""} ${position === cursor.row ? "mp-current-row" : ""} ${edited.has(index) ? "mp-edited" : ""} ${inSelection(position) ? "mp-selected" : ""} ${linkedToMain(record) ? "se-linked" : ""}`} style={{ top: (position + 1) * ROW_HEIGHT }}>
                     <div className="mp-cell mp-rownum" aria-hidden="true">{position === cursor.row ? "▶" : edited.has(index) ? "✎" : ""}</div>
                     {columns.map((column, col) => {
                       const here = position === cursor.row && col === cursor.col;

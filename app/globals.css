@@ -4819,3 +4819,5 @@ html body .lg-field:has(.lg-eye) input{padding-right:50px!important}
 .pr-stat .sj-table th span{gap:6px;font-size:12.5px}
 .pr-stat .sj-table th .ps-icon{width:15px;height:15px}
 .pr-stat .sj-table td{padding:7px 7px}
+/* Similar / Alternate Product: rows linked to the main product */
+.mp-row.se-linked .mp-cell:not(.mp-current){background:#d6f0d6!important;color:#14532d;font-weight:600}
