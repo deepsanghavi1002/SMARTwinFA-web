@@ -193,7 +193,7 @@ Party parameter `GST_SHIP_TO,` in `<company>.setup.party_para` switches it on (a
 2. `db/migrations/0001` ... `0006` (web schemas; on this server all six are applied: the `smart_web` tables of 0003-0006 exist).
 3. `db/company/addon-tree.sql`, then `db/company/addon-priority.sql`, then `db/company/print-description.sql` (and `PRN_DESC,` in prn_para where wanted), then `db/company/ship-to.sql` (and `GST_SHIP_TO,` in party_para where wanted).
 4. `scripts/payroll-setup.mts` for each company, then `--activate` if payroll is wanted.
-5. Redo the live `smart_setup` edits: budget (program_body 475), target (program 45, queries 125 / 231, report 152 rows), parent / child (program_body 1103, query 235), similar product (entry 51 captions, menu, grid widths).
+5. Redo the live `smart_setup` edits: budget (program_body 475), target (program 45, queries 125 / 231, report 152 rows), parent / child (program_body 1103, query 235), similar product (entry 51 captions, menu, grid widths); `db/setup/multi-report-widths-options.sql` (Ageing / Clearance / Multi Reports widths and report options).
 6. Set parameters: `item_para` `PROD_CHILD_PARENT,`; addon `fiel_err` tags (`TREE,` `CHANGE_SAVE,` `SALE_TRG,` `RECP_TRG,` `PROD_TRG,`); `menu_para` `PAYROLL,`.
 7. Keep keys in mind: `smart_setup` keys differ per server if rows were added in a different order, so look rows up by name (`field_unique_name`, `query_prog_id`, `actionmenu`), not by the numbers quoted here.
 
