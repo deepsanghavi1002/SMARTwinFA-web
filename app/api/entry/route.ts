@@ -1,4 +1,5 @@
 import { billDocument } from "@/lib/entry/billDocument";
+import { shipAddresses, shipParties, shipStates, shipTypedBefore } from "@/lib/entry/shipTo";
 import { transaction } from "@/lib/db";
 import { allowedMasterMenu } from "@/lib/master-program/access";
 import { requireOperator } from "@/lib/auth/request";
@@ -205,6 +206,23 @@ export async function POST(request: Request) {
           const code = Number(body.code);
           if (!Number.isInteger(code) || code <= 0) throw new Error("Choose a party from the help list");
           return { party: await partyDetails(loader, body.entryName, chosenRegister(def, body.firstCombo), code, String(body.date ?? "").slice(0, 20), Number.isInteger(Number(body.addressId)) ? Number(body.addressId) : 0, Number.isInteger(Number(body.editKey)) ? Number(body.editKey) : 0, isVoucherStyle(body.entryName) ? { acDbcode: Number(body.voucherSide) === 2 ? 2 : 1, ledKey: Number.isInteger(Number(body.rowLedKey)) ? Math.max(0, Number(body.rowLedKey)) : 0 } : undefined), warnings: loader.warnings };
+        }
+        case "ship-info": {
+          // Ship To choices of a bill's party: its own addresses, the Ship To typed for it before, and the states.
+          if (!loader.session.flags.gstShipTo) throw new Error("Ship To is not switched on (party_para GST_SHIP_TO,)");
+          const code = Number(body.code);
+          if (!Number.isInteger(code) || code <= 0) throw new Error("Choose a party first");
+          return { own: await shipAddresses(loader, code, "A"), typed: await shipTypedBefore(loader, code), states: await shipStates(loader), warnings: loader.warnings };
+        }
+        case "ship-parties": {
+          if (!loader.session.flags.gstShipTo) throw new Error("Ship To is not switched on (party_para GST_SHIP_TO,)");
+          return { parties: await shipParties(loader, String(body.search ?? "").slice(0, 60), Number(body.exclude) || 0), warnings: loader.warnings };
+        }
+        case "ship-party": {
+          if (!loader.session.flags.gstShipTo) throw new Error("Ship To is not switched on (party_para GST_SHIP_TO,)");
+          const code = Number(body.code);
+          if (!Number.isInteger(code) || code <= 0) throw new Error("Choose a party first");
+          return { addresses: await shipAddresses(loader, code, "P"), warnings: loader.warnings };
         }
         case "doc-list":
           return { documents: await listDocuments(loader, body.entryName, chosenRegister(def, body.firstCombo), Number(body.uniqueKey)), warnings: loader.warnings };

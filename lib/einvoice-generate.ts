@@ -5,6 +5,7 @@ import { Loader } from "./master-program/load";
 import { SYSTEM_SCHEMA } from "./master-program/session";
 import type { MasterSession } from "./master-program/session";
 import { planToken } from "./einvoice-token";
+import { readShipTo } from "./entry/shipTo";
 
 /**
  * Transaction > Auto Entry > Eway Bill Generate (report 147), Ctrl+I on the output grid (Report_Combine, the E Invoice upload): for each sale voucher of the grid
@@ -48,7 +49,9 @@ export async function einvoiceLogin(client: Client, session: MasterSession): Pro
 
 /** The e-invoice JSON of one voucher (null when the voucher has no party, items or is not found). */
 async function buildInvoice(loader: Loader, session: MasterSession, seller: Party, ledKey: number, code: number, distanceKm: string): Promise<{ json: string; docNo: string } | string> {
-  const party = (await loader.readTable("SELECT a.name, b.address_1, b.address_2, b.city, b.pin_code, b.gst_no, c.opt_short FROM |sys.db|account a, |sys.db|address b, |sys.db|idopt_master c WHERE a.code = b.code AND b.state_id = c.idopt_key AND b.address_id = 1 AND a.code = $1", [code]))?.[0];
+  // GST_SHIP_TO,: the address chosen as the Bill To is the buyer's.
+  const billAddress = session.flags.gstShipTo ? Math.max(1, Math.trunc(num(field((await loader.readTable("SELECT ent_address_id FROM |sys.db|ledger WHERE led_key = $1", [ledKey]))?.[0], "ent_address_id")))) : 1;
+  const party = (await loader.readTable("SELECT a.name, b.address_1, b.address_2, b.city, b.pin_code, b.gst_no, c.opt_short FROM |sys.db|account a, |sys.db|address b, |sys.db|idopt_master c WHERE a.code = b.code AND b.state_id = c.idopt_key AND b.address_id = $2 AND a.code = $1", [code, billAddress]))?.[0];
   if (!party) return "The party of the voucher is not found";
   const fullName = text(field(party, "name"));
   const buyer: Party = { name: fullName.includes("[") ? fullName.slice(0, fullName.indexOf("[") - 1) : fullName, address1: text(field(party, "address_1")), address2: text(field(party, "address_2")), city: text(field(party, "city")),
@@ -78,6 +81,16 @@ async function buildInvoice(loader: Loader, session: MasterSession, seller: Part
   if (addressId !== "" && addressId !== "1") {
     const row = (await loader.readTable("SELECT b.contact, b.address_1, b.address_2, b.city, b.pin_code, b.gst_no, c.opt_short FROM |sys.db|account a, |sys.db|address b, |sys.db|idopt_master c WHERE a.code = b.code AND b.state_id = c.idopt_key AND b.address_id = $1 AND a.code = $2", [Number(addressId), code]))?.[0];
     if (row && text(field(row, "contact")) !== "") ship = { contact: text(field(row, "contact")), name: "", address1: text(field(row, "address_1")), address2: text(field(row, "address_2")), city: text(field(row, "city")), pincode: text(field(row, "pin_code")), gstNo: text(field(row, "gst_no")), stateCode: text(field(row, "opt_short")) };
+  }
+
+  // GST_SHIP_TO,: the Ship To saved with the bill (ledger_shipto) is the ship-to; the main party's first address is the bill-to itself.
+  if (session.flags.gstShipTo) {
+    const saved = await readShipTo(loader, num(field(led, "led_key")));
+    ship = null;
+    if (saved && !(saved.mode === "A" && saved.addressId <= 1)) {
+      const lines = [saved.addr1, saved.addr2, saved.addr3].filter((line) => line !== "");
+      ship = { contact: saved.name, name: saved.name, address1: lines[0] ?? "", address2: lines.slice(1).join(", "), city: saved.city, pincode: saved.pin, gstNo: saved.gst, stateCode: saved.stateCode };
+    }
   }
 
   const sameState = seller.stateCode === buyer.stateCode;

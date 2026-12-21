@@ -8,6 +8,12 @@ import { buildOutput } from "./output";
 import { formattedReport } from "./reportFormating";
 import { standardReport } from "./reportStandard";
 import { applyTreeLevels } from "./treeLevels";
+import { applyProductFamily } from "./productFamily";
+import { ALL_BOOKS } from "./allBooks";
+import { DAYBOOK_REPORT_KEY, runDayBookAllBooks } from "./dayBook";
+import { REGISTER_REPORT_KEY, runRegisterAllBooks } from "./register";
+import { LEDGER_REPORT_KEY, addClearanceBookColumns, addEntryBookColumn, addLedgerBookColumn } from "./ledger";
+import { readReportProperties } from "./setup";
 import type { ReportOutput, ReportSelection } from "./types";
 
 /**
@@ -22,10 +28,21 @@ import type { ReportOutput, ReportSelection } from "./types";
  */
 export async function runReport(loader: Loader, reportName: string, selection: ReportSelection): Promise<ReportOutput> {
   const started = Date.now();
+  if (selection.firstCombo === ALL_BOOKS) {
+    // Day Book and Register: every book together (the ordinary report is run for each book).
+    const key = Number((await readReportProperties(loader, reportName)).report_key);
+    if (key === DAYBOOK_REPORT_KEY) return runDayBookAllBooks(loader, reportName, selection, runReport);
+    if (key === REGISTER_REPORT_KEY) return runRegisterAllBooks(loader, reportName, selection, runReport);
+  }
   const plan = await planReport(loader, reportName, selection);
   const table = await reportTable(loader, plan);
   await applyTreeLevels(loader, plan, table);
-  return buildOutput(loader, plan, table, started);
+  await applyProductFamily(loader, plan, table);
+  const output = await buildOutput(loader, plan, table, started);
+  if (selection.multi && Number(plan.properties.report_key) === LEDGER_REPORT_KEY && !selection.choices.lBox_Formating) return addLedgerBookColumn(loader, output);
+  if (selection.multi && Number(plan.properties.report_key) === 5) return addEntryBookColumn(loader, output);
+  if (selection.multi && Number(plan.properties.report_key) === 21) return addClearanceBookColumns(loader, output);
+  return output;
 }
 
 /** The procedure GenerateReport calls: SP_REPORT_FORMATING for a format other than the first, else SP_REPORT_STANDARD. */

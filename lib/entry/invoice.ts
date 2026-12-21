@@ -8,6 +8,7 @@ import { addonColumns, columnFor, controlOptions, queryOptions } from "../small-
 import type { GridPlan } from "../small-entry/load";
 import { orderByAliases } from "../small-entry/text";
 import { moneyColumnNames } from "../report/generate";
+import { addonValueOrder } from "./addonOrder";
 import { BOOK, entryDialect, replaceEntryTokens, tdsAutoJournal, tdsBook } from "./values";
 import type { EntryValues } from "./values";
 import type { AddonItem, BookScreen, ControlPlace, EntryColumn, EntryOption, GridColumn, HelpList, InvoiceControl, InvoiceDefinition, PartyDetails, SeriesDefaults, SlabRow } from "./types";
@@ -102,6 +103,7 @@ export async function loadInvoice(loader: Loader, entryName: string, menuShortNa
       einvoice: style !== "V" && (einvoice || toText(setup.einvoice_json_req).toUpperCase().includes("Y")),
       log: toText(setup.logfile).toUpperCase() === "S",
     },
+    shipTo: style !== "V" && session.flags.gstShipTo,
     tabs: { outstanding: session.licence !== 17, eway: style === "I" && session.coGstReq && session.licence !== 17 },
     ewayDates: !einvoice,
     ewayLimits: { within: toDecimal(field(limits, "within_state_amt")), out: toDecimal(field(limits, "out_state_amt")) },
@@ -373,9 +375,12 @@ function columnChanges(loader: Loader, book: BookContext, body: BodyItem[], styl
   if (!sw.bundle || drCrOrStock) hidden.add("bundle");
   if (values.bookActual && sw.reelNo13 && values.bookKey === BOOK.PURCH) { setRow(body, "reel_no", { update_grid_visible: true }); captions.set("reel_no", "Reel No."); } else hidden.add("reel_no");
   if (!sw.partCode) hidden.add("il_prodcd");
+  if (!loader.session.flags.printDescription) hidden.add("prn_desc");
   if (licence === 82 && sw.partCode) { captions.set("il_prodcd", "Description"); widths.set("il_prodcd", 110); }
   if (sw.hideStock) { hidden.add("stock_1"); hidden.add("stock_2"); }
   else if ([14, 17, 82].includes(licence)) hidden.add("stock_2");
+  // Product parent / child: the combined stock and position columns exist only where the company's item_para holds PROD_CHILD_PARENT,.
+  if (sw.hideStock || !loader.session.flags.productChildParent) { hidden.add("stock_comb"); hidden.add("prod_family"); }
   if (licence === 45) { hidden.add("prod_desc"); hidden.add("uomentry_id"); }
   if (licence === 82) { hidden.add("stock_1"); hidden.add("prod_desc"); }
   if (values.stkmShort === "LJOUT-IN" || values.stkmShort === "JOB-OUT") { widths.set("prod_desc", 400); hidden.add("stock_2"); }
@@ -458,7 +463,7 @@ export async function loadBook(loader: Loader, entryName: string, firstCombo: En
         const added = addonColumns(fields, addonBody, "aientry", false);
         for (const item of added.body) {
           const addon = fields.find((candidate) => item.column.toLowerCase().endsWith(text(candidate, "fiel_save").toLowerCase()));
-          const options = text(addon, "fiel_type") === "M" ? await queryOptions(loader, replace(`select sub_name,sub_code from |sys.db|addon_sub where para_id=${toInt(field(addon, "fiel_key"))} and sub_pos <>'D' order by sub_name`)) : undefined;
+          const options = text(addon, "fiel_type") === "M" ? await queryOptions(loader, replace(`select sub_name,sub_code from |sys.db|addon_sub where para_id=${toInt(field(addon, "fiel_key"))} and sub_pos <>'D' ${addonValueOrder(toInt(field(addon, "fiel_key")))}`)) : undefined;
           body.push({ ...item, row: { ...item.row, ...(options ? { _options: options } : {}) } });
         }
       }
@@ -826,7 +831,7 @@ async function readAddonItems(loader: Loader, book: BookContext, query: string, 
     const compulsory = type !== "I" || text(row, "fiel_entry") === "C";
     const label = `${compulsory ? "* " : ""}${text(row, "addon_label")}`;
     if (type !== "M") { items.push({ key: toInt(field(row, "fiel_key")), label, value: "", date: text(row, "fiel_mbal").toUpperCase() === "D", compulsory }); continue; }
-    const options = await queryOptions(loader, replaceEntryTokens(`select sub_name,sub_code from |sys.db|addon_sub where para_id=${toInt(field(row, "fiel_key"))} and sub_pos <> 'D' order by sub_name`, book.values));
+    const options = await queryOptions(loader, replaceEntryTokens(`select sub_name,sub_code from |sys.db|addon_sub where para_id=${toInt(field(row, "fiel_key"))} and sub_pos <> 'D' ${addonValueOrder(toInt(field(row, "fiel_key")))}`, book.values));
     let value = options[0]?.text ?? "";
     if (code > 0 && text(row, "fiel_relate") === "A" && text(row, "fiel_masterpos") === "Y" && /^[A-Za-z0-9_]+$/.test(text(row, "fiel_save").trim())) {
       const own = (await loader.readTable(`select txt_${text(row, "fiel_save").trim()} from |sys.db|addon_data where code=$1`, [code]))?.[0];
@@ -891,10 +896,26 @@ export async function partyDetails(loader: Loader, entryName: string, firstCombo
   outstanding.forEach((row, index) => { if ("serial" in row) row.serial = String(index + 1); });
   const { stateCode, taxGroup } = await partyTaxGroup(loader, code, docDate);
   // HELP_ADDRESS: all the party's addresses; another than the first adds "Ship to" lines (Display_Address).
-  const addressRows = (await loader.readTable(`SELECT address_id, address_1, address_2, address_3, city, pin_code, tel_no, mobile_no, contact FROM |sys.db|address WHERE code = $1 AND a_pos <> 'D' ORDER BY address_id`, [code])) ?? [];
-  const addresses = addressRows.map((row) => Object.fromEntries(["address_id", "address_1", "address_2", "address_3", "city", "pin_code", "tel_no", "mobile_no", "contact"].map((key) => [key, toText(displayValue(field(row, key))).trim()])));
+  const addressRows = (await loader.readTable(`SELECT address_id, address_1, address_2, address_3, city, pin_code, tel_no, mobile_no, contact, gst_no, pan_no FROM |sys.db|address WHERE code = $1 AND a_pos <> 'D' ORDER BY address_id`, [code])) ?? [];
+  const addresses = addressRows.map((row) => Object.fromEntries(["address_id", "address_1", "address_2", "address_3", "city", "pin_code", "tel_no", "mobile_no", "contact", "gst_no", "pan_no"].map((key) => [key, toText(displayValue(field(row, key))).trim()])));
   const chosen = addresses.find((row) => Number(row.address_id) === addressId) ?? addresses[0];
-  const shown = chosen && Number(chosen.address_id) > 1
+  // GST_SHIP_TO,: the address chosen is the Bill To address itself (the Ship To is its own box): its lines replace the first address's in the box.
+  const billChosen = loader.session.flags.gstShipTo && chosen && Number(chosen.address_id) > 1 ? chosen : null;
+  const billLines = (): string[] => {
+    const out: string[] = [];
+    let skipping = false;
+    for (const line of address) {
+      if (/^Address\s*:/i.test(line)) { skipping = true; out.push(`Address   : ${billChosen!.address_1}`, `                : ${billChosen!.address_2}`, `                : ${billChosen!.address_3}    City+PIN : ${billChosen!.city}- ${billChosen!.pin_code}`); continue; }
+      if (skipping) { if (/City\+PIN/i.test(line) || /^\s+:/.test(line)) { if (/City\+PIN/i.test(line)) skipping = false; continue; } skipping = false; }
+      if (/^Mobile\s*:/i.test(line)) out.push(`Mobile    : ${billChosen!.mobile_no}`);
+      else if (/^Contact\s*:/i.test(line)) out.push(`Contact   : ${billChosen!.contact}`);
+      else if (/^GST No\.\s*:/i.test(line)) out.push(`GST No.   : ${billChosen!.gst_no}`);
+      else if (/^PAN\s*:/i.test(line)) out.push(`PAN       : ${billChosen!.pan_no}`);
+      else out.push(line);
+    }
+    return out;
+  };
+  const shown = billChosen ? billLines() : chosen && Number(chosen.address_id) > 1 && !loader.session.flags.gstShipTo
     ? [...address.slice(0, 1), `Ship to   : ${chosen.address_1}`, `                : ${chosen.address_2}`, `                : ${chosen.address_3}    City+PIN : ${chosen.city}- ${chosen.pin_code}`, ...address.slice(1)]
     : address;
   return { code, name: text(account, "name"), address: shown, addresses, addressId: chosen ? Number(chosen.address_id) : 1, addon, creditDays: toText(displayValue(field(account, "credit_days"))), stateCode, taxGroup, outstanding };

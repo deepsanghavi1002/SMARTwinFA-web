@@ -16,6 +16,9 @@ import { Matched } from "../ui/Matched";
 export type GridComboPlace = { left: number; top: number; width: number; rows: number };
 
 const ROW = 22;
+/** Above this many choices only the rows in view (and a few around them) are drawn, so a list of every product opens at once. */
+const WINDOW_FROM = 150;
+const SPARE_ROWS = 12;
 
 const Chevron = ({ up = false }: { up?: boolean }) => (
   <svg className="ui-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d={up ? "M4 10l4-4 4 4" : "M4 6l4 4 4-4"} /></svg>
@@ -46,6 +49,10 @@ export function GridCombo({ options, current, pointAt = "", startWith = "", plac
   }, [options, query]);
   const [active, setActive] = useState(() => (startWith ? 0 : Math.max(0, options.findIndex((option) => option.text === current), current === "" && pointAt !== "" ? options.findIndex((option) => option.text === pointAt) : -1)));
   const list = useRef<HTMLUListElement>(null);
+  const [scrolled, setScrolled] = useState(0);
+  const windowed = matches.length > WINDOW_FROM;
+  const first = windowed ? Math.max(0, Math.min(matches.length - 1, Math.floor(Math.max(0, scrolled - 4) / ROW) - SPARE_ROWS)) : 0;
+  const last = windowed ? Math.min(matches.length, first + Math.max(2, place?.rows ?? 10) + SPARE_ROWS * 2 + 2) : matches.length;
   /**
    * Where the mouse was last seen over the list. The highlight follows the mouse only once it
    * really moves: when the list opens (or scrolls) under a pointer that is standing still, the
@@ -58,8 +65,13 @@ export function GridCombo({ options, current, pointAt = "", startWith = "", plac
   const focusOnMount = useCallback((element: HTMLInputElement | null) => { element?.focus(); }, []);
 
   useEffect(() => {
-    list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [active, matches]);
+    const box = list.current;
+    if (!box) return;
+    if (!windowed) { box.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" }); return; }
+    const y = 4 + active * ROW;
+    if (y < box.scrollTop + 4) box.scrollTop = Math.max(0, y - 4);
+    else if (y + ROW > box.scrollTop + box.clientHeight - 4) box.scrollTop = y + ROW - box.clientHeight + 4;
+  }, [active, matches, windowed]);
 
   const pick = (step: 0 | 1 | -1) => onPick(matches[active]?.text ?? current, step);
   const move = (to: number) => setActive(Math.min(matches.length - 1, Math.max(0, to)));
@@ -101,8 +113,10 @@ export function GridCombo({ options, current, pointAt = "", startWith = "", plac
             <span>Now: <b>{current || "(blank)"}</b></span>
             <span className="mp-grid-combo-count">{matches.length === options.length ? `${options.length}` : `${matches.length} of ${options.length}`}</span>
           </div>
-          <ul ref={list} id={listId} role="listbox" aria-label="Choices" style={{ maxHeight: ROW * Math.max(2, place.rows) }}>
-            {matches.map((option, index) => {
+          <ul ref={list} id={listId} role="listbox" aria-label="Choices" style={{ maxHeight: ROW * Math.max(2, place.rows) }} onScroll={windowed ? (event) => setScrolled(event.currentTarget.scrollTop) : undefined}>
+            {windowed && first > 0 && <li role="presentation" aria-hidden="true" style={{ height: first * ROW, padding: 0, background: "transparent", pointerEvents: "none" }} />}
+            {matches.slice(first, last).map((option, shown) => {
+              const index = first + shown;
               const isCurrent = option.text === current;
               return (
                 <li
@@ -124,6 +138,7 @@ export function GridCombo({ options, current, pointAt = "", startWith = "", plac
                 </li>
               );
             })}
+            {windowed && last < matches.length && <li role="presentation" aria-hidden="true" style={{ height: (matches.length - last) * ROW, padding: 0, background: "transparent", pointerEvents: "none" }} />}
             {matches.length === 0 && <li className="mp-grid-combo-none" role="presentation">Nothing matches “{query}”</li>}
           </ul>
           <div className="mp-grid-combo-keys"><kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> take <kbd>Esc</kbd> keep · type to search</div>

@@ -44,7 +44,7 @@ import type { Line } from "./lines";
 import { ProductGrid } from "./ProductGrid";
 import { VoucherGrid, filledVoucherLines } from "./VoucherGrid";
 import type { VoucherLine } from "./VoucherGrid";
-import { EntryCell, focusEntryCell } from "./EntryCell";
+import { DESC_BLANK, DESC_TYPING, EntryCell, focusEntryCell } from "./EntryCell";
 import { properHeading } from "../../lib/master-program/heading";
 import { SideGrid } from "./SideGrid";
 import { InvoicePrint } from "./InvoicePrint";
@@ -55,6 +55,8 @@ import { renderTemplate } from "../../lib/print/template";
 import type { BillDocument } from "../../lib/entry/billDocument";
 import type { Template } from "../../lib/print/template";
 import { AddressPick } from "./AddressPick";
+import { ShipToBox } from "./ShipToBox";
+import type { ShipTo } from "../../lib/entry/shipTo";
 import { addressFields } from "./addressLines";
 
 /**
@@ -85,7 +87,7 @@ type HelpKind = "account" | "product";
  * showing 7 rows (desktop 8), the product totals line, the slab grid showing 4 rows (desktop 5, the fifth scrolls), and the
  * foot (final amount, narration) moved up by as much as the page shrank.
  */
-const TAB_TOP = 96;
+const TAB_TOP = 112;
 const ROW = 20;
 const PRODUCT_TOP = 0;
 const PRODUCT_HEIGHT = ROW * 8 + 19; // heading + 7 rows + horizontal scroll bar
@@ -110,6 +112,24 @@ const FORM_HEIGHT = FOOT_TOP + 54;
 /** The party box and the address: kept to the right edge (desktop 427 wide). */
 const PARTY_WIDTH = 427;
 const PARTY_RIGHT = 8;
+/**
+ * The party zone of a bill (not a voucher): from the Debit / Credit button's right to the form's right edge. A heading row, a box row (party name / Ship To combo)
+ * and an address row. With Ship To (GST_SHIP_TO,) the zone is the Bill To 60%, a 2% gap and the Ship To 38%; without it the Bill To takes all of it.
+ * An expense book keeps a row under the last column for the expense name, so that column's address box is shorter.
+ */
+const ZONE_HEAD_TOP = 6;
+const ZONE_BOX_TOP = 25;
+const ZONE_ADDR_TOP = 50;
+/** The party help opens under the party name box, so the name being typed stays visible. */
+const ACCOUNT_HELP_TOP = ZONE_BOX_TOP + 24;
+const ZONE_ADDR_HEIGHT = TAB_TOP - 4 - ZONE_ADDR_TOP;
+const ZONE_EXPENSE_TOP = 86;
+const ZONE_EXPENSE_ADDR_HEIGHT = ZONE_EXPENSE_TOP - 2 - ZONE_ADDR_TOP;
+type Zone = Readonly<{ left: number; ship: boolean; expense: boolean }>;
+const zoneWidth = (zone: Zone, part: number) => `calc((100% - ${zone.left + PARTY_RIGHT}px) * ${part})`;
+const billWidth = (zone: Zone) => zoneWidth(zone, zone.ship ? 0.6 : 1);
+const shipWidth = (zone: Zone) => zoneWidth(zone, 0.38);
+const shipLeft = (zone: Zone) => `calc(100% - ${PARTY_RIGHT}px - ${shipWidth(zone)})`;
 /** Gap between the slab and addon grids: two scroll bars. */
 const SIDE_GAP = 34;
 /** The form's least width (globals.css .ent-form min-width). */
@@ -178,7 +198,13 @@ const dayOf = (value: string) => { const date = parseDesktopDate(value); return 
  * Where the web puts a header box when it differs from entry_control: the party name keeps to the
  * right edge; the entry date and entry number sit beside the date / number and challan lines.
  */
-function headerPlace(item: InvoiceControl): { label: CSSProperties; box: CSSProperties } | null {
+function headerPlace(item: InvoiceControl, zone: Zone | null): { label: CSSProperties; box: CSSProperties } | null {
+  if (zone && item.name === "tbx_partyname") return { label: { left: zone.left, top: ZONE_HEAD_TOP, width: billWidth(zone), height: 18, textAlign: "left" }, box: { left: zone.left, top: ZONE_BOX_TOP, width: billWidth(zone) } };
+  if (zone && item.name === "cmb_ac_exp_name") {
+    const left = zone.ship ? shipLeft(zone) : `${zone.left}px`;
+    const width = zone.ship ? shipWidth(zone) : billWidth(zone);
+    return { label: { left, top: ZONE_EXPENSE_TOP, width: 84, height: 22, textAlign: "left" }, box: { left: `calc(${left} + 88px)`, top: ZONE_EXPENSE_TOP, width: `calc(${width} - 88px)` } };
+  }
   const right = (top: number) => ({ label: { right: PARTY_RIGHT + PARTY_WIDTH, left: "auto", top, width: 90, textAlign: "right" as const }, box: { right: PARTY_RIGHT, left: "auto", top, width: PARTY_WIDTH } });
   switch (item.name) {
     case "tbx_partyname": return right(item.box.top);
@@ -228,6 +254,11 @@ export function Entry({ entryName, menuShortName, title, onClose, zoom }: { entr
   const [productRow, setProductRow] = useState<number | null>(null);
   /** The party whose addresses are being picked from (Display_Address: a party with several addresses), else null. */
   const [addressPick, setAddressPick] = useState<PartyDetails | null>(null);
+  /** GST_SHIP_TO,: the Ship To chosen for the bill (null: none yet). */
+  const [shipTo, setShipTo] = useState<ShipTo | null>(null);
+  /** The party was just taken: the Ship To combo gets the keyboard (a counter), and where the keyboard goes after it. */
+  const [shipFocus, setShipFocus] = useState(0);
+  const shipNext = useRef(false);
   /** cmb_ProdFilter: the product-type choice the product help is filtered by, and the row it is being asked for. */
   const [prodFilter, setProdFilter] = useState<EntryOption | null>(null);
   /** F6 in the product help: only the products the party has already taken (its keys are read once per party). */
@@ -789,6 +820,10 @@ export function Entry({ entryName, menuShortName, title, onClose, zoom }: { entr
       moveOn(formRef.current, partyRef.current);
     }, 0);
   }, [book, lines]);
+  /** After the party (and its Bill To address): the Ship To combo when the bill has one, else the products. */
+  const afterBill = useCallback((sameParty = false) => {
+    if (def?.shipTo) { shipNext.current = sameParty; setShipFocus((count) => count + 1); } else afterParty(sameParty);
+  }, [def?.shipTo, afterParty]);
   /** The address picked (null: Esc, the first address stays): a party with another address than the first shows its Ship to lines. */
   const pickAddress = async (id: number | null) => {
     const pending = addressPick;
@@ -802,7 +837,7 @@ export function Entry({ entryName, menuShortName, title, onClose, zoom }: { entr
         await failed(error);
       }
     }
-    if (id === null) partyRef.current?.focus(); else afterParty(party?.code === pending.code && filledLines(lines).length > 0);
+    if (id === null) partyRef.current?.focus(); else afterBill(party?.code === pending.code && filledLines(lines).length > 0);
   };
 
   // ---- Tbx_PartyName_Leave: address, addons, pending bills, and the tax group the party's state gives
@@ -839,14 +874,15 @@ export function Entry({ entryName, menuShortName, title, onClose, zoom }: { entr
       setValues((current) => ({ ...current, tbx_partyname: next.name, tbx_credit_days: deducts ? "" : current.tbx_credit_days !== undefined ? next.creditDays : current.tbx_credit_days }));
       setAddon(Object.fromEntries(next.addon.map((item) => [item.key, item.value])));
       // Several addresses: the operator picks the one first (c1help_Address); the keyboard moves on after it.
+      setShipTo(null);
       if (next.addresses.length > 1) { setHelpKind(null); setAddressPick(next); return; }
-      afterParty(party?.code === next.code && filledLines(lines).length > 0);
+      afterBill(party?.code === next.code && filledLines(lines).length > 0);
     } catch (error) {
       await failed(error);
     } finally {
       setBusy("");
     }
-  }, [register, book, call, checkHeader, values.dtp_date, lines, loadBook, say, failed, afterParty, restored]);
+  }, [register, book, call, checkHeader, values.dtp_date, lines, loadBook, say, failed, afterBill, restored, def?.shipTo]);
 
   const partyKeys = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (helpKeys(event, "account", (row) => void choosePartyRow(row))) return;
@@ -1009,6 +1045,16 @@ export function Entry({ entryName, menuShortName, title, onClose, zoom }: { entr
   };
 
   // ---- The product rows (C1dg_Inputdata): Product_Selection and the recalculation after each cell
+  /** Bill Description's list (PRN_DESC,): Typing, (blank), then every product description of the product help. */
+  const descOptions = useMemo<readonly EntryOption[]>(() => {
+    const seen = new Set<string>();
+    const out: EntryOption[] = [{ text: DESC_TYPING, value: "T" }, { text: DESC_BLANK, value: "B" }];
+    for (const row of productHelp?.rows ?? []) {
+      const text = (row.prod_desc ?? "").trim();
+      if (text !== "" && !seen.has(text)) { seen.add(text); out.push({ text, value: String(row.prod_key ?? text) }); }
+    }
+    return out;
+  }, [productHelp]);
   const productColumns = useMemo(() => book?.product.columns.filter((column) => column.visible) ?? [], [book]);
   const context = useMemo(() => (book ? { book, columns: productColumns } : null), [book, productColumns]);
 
@@ -1266,7 +1312,7 @@ export function Entry({ entryName, menuShortName, title, onClose, zoom }: { entr
   const totals = useMemo(() => lineTotals(lines, book?.product.totals ?? [], (key) => (key === "il_value" ? 2 : key === "factor" ? book?.decimals.factor ?? 3 : book?.decimals.qty ?? 3)), [lines, book]);
   const decimalsOf = useCallback((key: string) => {
     if (!book) return 2;
-    if (["quantity", "bundle", "pack_qty", "loose_qty", "stock_1", "stock_2"].includes(key)) return book.decimals.qty;
+    if (["quantity", "bundle", "pack_qty", "loose_qty", "stock_1", "stock_2", "stock_comb"].includes(key)) return book.decimals.qty;
     if (key === "factor") return book.decimals.factor;
     if (key === "rate") return book.decimals.rate;
     return 2;
@@ -1379,6 +1425,7 @@ export function Entry({ entryName, menuShortName, title, onClose, zoom }: { entr
       setSlab(slabRows);
       setValues(next);
       setParty(partyDetails);
+      setShipTo(entry.shipTo);
       setAddon({ ...(entry.voucher ? voucherAddonDefaults(screenBook) : Object.fromEntries((partyDetails?.addon ?? []).map((item) => [item.key, item.value]))), ...entry.addon });
       setLines(restoredLines);
       // The account rows of a voucher: each as saved, with its ledger key (the Edit save changes the row by it).
@@ -1439,6 +1486,7 @@ export function Entry({ entryName, menuShortName, title, onClose, zoom }: { entr
       setSlab(slabRows);
       setValues(next);
       setParty(partyDetails);
+      setShipTo(entry.shipTo);
       setAddon(Object.fromEntries((partyDetails?.addon ?? []).map((item) => [item.key, item.value])));
       setLines(nextLines);
       setTimeout(() => formRef.current?.querySelector<HTMLElement>(".ent-head [data-first] input, .ent-head [data-first] button")?.focus(), 150);
@@ -1612,6 +1660,7 @@ export function Entry({ entryName, menuShortName, title, onClose, zoom }: { entr
         } : {
           values,
           party: { code: party?.code ?? 0, addressId: party?.addressId ?? 1 },
+          ...(def?.shipTo && party ? { shipTo } : {}),
           lines: filledLines(lines).map((line) => ({ prodKey: line.product!.key, cells: line.cells })),
           slab: slab.map((row) => ({ perc: row.perc, amount: row.amount, manual: row.manual === true })),
           addon,
@@ -1855,12 +1904,12 @@ ${reply.report.summary.fullDocNo}`, "Delete (dry run)");
     if (item.tds && !tdsNow) return [];
     const set = (next: string) => setValues((current) => ({ ...current, [item.name]: next }));
     const shift = item.place === "B" ? DESKTOP_FOOT_TOP - FOOT_TOP : 0;
-    const place = item.place === "T" ? headerPlace(item) : null;
+    const place = item.place === "T" ? headerPlace(item, zone) : null;
     const labelStyle: CSSProperties = place?.label ?? { left: item.label_.left, top: item.label_.top - shift, width: item.label_.right ? Math.max(24, item.box.left - item.label_.left) : item.label_.width, height: item.label_.height, textAlign: item.label_.right ? "right" : "left" };
     const placedBox: CSSProperties = place?.box ?? { left: item.box.left, top: item.box.top - shift, width: item.box.width, ...(item.name === "tbx_narration" ? { height: Math.min(item.box.height, FORM_HEIGHT - 2 - (item.box.top - shift)) } : {}) };
     const boxStyle: CSSProperties = voucher && item.type === "DT" && item.place === "T" ? { ...placedBox, width: Number(placedBox.width) + VOUCHER_DATE_BUTTON } : placedBox;
     return [
-      <label key={`${item.name}-label`} className={`ent-label ${item.compulsory ? "ent-compulsory" : ""}`} style={labelStyle} title={item.tooltip || undefined} htmlFor={`ent-${item.name}`}>{item.label}</label>,
+      <label key={`${item.name}-label`} className={`ent-label ${item.compulsory ? "ent-compulsory" : ""}`} style={labelStyle} title={item.tooltip || undefined} htmlFor={`ent-${item.name}`}  >{item.name === "tbx_partyname" && zone && zone.ship ? `${item.label} [Bill To]` : item.label}</label>,
       // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- the box only hears focus, blur and keys bubble up from the entry control inside it
       <span
         key={item.name} data-box={item.name} className={`ent-box ent-box-${item.type}${frozenOnEdit(item.name) ? " ent-locked" : ""}`} style={boxStyle} {...(item.name === "cmb_series" ? { "data-first": "" } : {})}
@@ -1953,6 +2002,8 @@ ${reply.report.summary.fullDocNo}`, "Delete (dry run)");
   const showParty = Boolean(view?.party && headControls.some((item) => item.name === "tbx_partyname"));
   /** The address box: the party's, or on a voucher the address of the account the keyboard is on. */
   const showAddress = showParty || voucher;
+  // Entry date / number sit between the Debit / Credit button and the party boxes in the books that have them.
+  const zone: Zone | null = !voucher && showParty ? { left: headControls.some((item) => item.name === "dtp_entrydate" || item.name === "tbx_entryno") ? 650 : 470, ship: Boolean(def?.shipTo), expense: headControls.some((item) => item.name === "cmb_ac_exp_name") } : null;
   // The Particulars column 30% wider than the setup gives it; the slab grid grows by as much.
   const slabColumns = (view?.grids.slab ?? []).map((column) => (column.key === "slab_desc" ? { ...column, width: Math.round(column.width * 1.3) } : column));
   const slabWidth = slabColumns.reduce((sum, column) => sum + column.width, 0) + 20;
@@ -2245,8 +2296,8 @@ ${reply.report.summary.fullDocNo}`, "Delete (dry run)");
     return () => { box.removeEventListener("scroll", measure); window.removeEventListener("resize", measure); };
   }, [helpKind]);
   const helpStyle = (kind: HelpKind): CSSProperties => ({
-    ...(seen ? { top: kind === "account" ? (voucher ? VOUCHER_HELP_TOP : 28) : TAB_TOP + 60, left: seen.left + 8, right: "auto", bottom: "auto" }
-      : kind === "account" ? { top: voucher ? VOUCHER_HELP_TOP : 28, right: PARTY_RIGHT, left: "auto", bottom: "auto" } : { left: 40, top: TAB_TOP + 60, right: "auto", bottom: "auto" }),
+    ...(seen ? { top: kind === "account" ? (voucher ? VOUCHER_HELP_TOP : ACCOUNT_HELP_TOP) : TAB_TOP + 60, left: seen.left + 8, right: "auto", bottom: "auto" }
+      : kind === "account" ? { top: voucher ? VOUCHER_HELP_TOP : ACCOUNT_HELP_TOP, right: PARTY_RIGHT, left: "auto", bottom: "auto" } : { left: 40, top: TAB_TOP + 60, right: "auto", bottom: "auto" }),
     maxHeight: "none", maxWidth: seen ? seen.width - 16 : "calc(100% - 16px)", zIndex: 30,
     ...((kind === "account" ? accountDrag.style : productDrag.style) ?? {}),
   });
@@ -2276,7 +2327,7 @@ ${reply.report.summary.fullDocNo}`, "Delete (dry run)");
               />
             </span>
             {view && <span className="ent-side" style={{ left: voucher ? VOUCHER_SIDE_LEFT : 406, top: 6 }} title="Book posting side">{view.side}</span>}
-            {view?.balance && !journal && <span className="ent-balance" style={{ left: 238, top: 28 }} title="Book balance as on the last date of the year">{view.balance}</span>}
+            {view?.balance && !journal && <span className="ent-balance" style={{ left: 238, top: 28, ...(voucher ? {} : { width: 162 }) }} title="Book balance as on the last date of the year">{view.balance}</span>}
             <div style={{ display: "contents" }} inert={!book}>{headControls.flatMap(control)}</div>
             {view && headControls.some((item) => item.name === "dtp_date") && (() => {
               const dateBox = headControls.find((item) => item.name === "dtp_date")!.box;
@@ -2286,8 +2337,8 @@ ${reply.report.summary.fullDocNo}`, "Delete (dry run)");
             {view && headControls.some((item) => item.name === "dtp_entrydate") && <span className="ent-day" style={{ left: 616, top: 50 }}>{dayOf(values.dtp_entrydate ?? "")}</span>}
             {showAddress && (
               <>
-                <span className="ent-label" style={{ right: PARTY_RIGHT + PARTY_WIDTH + 6, top: voucher ? VOUCHER_ADDRESS.top : 28, width: 74 }}>Address</span>
-                <dl className="ent-address" style={{ right: PARTY_RIGHT, top: voucher ? VOUCHER_ADDRESS.top : 28, width: PARTY_WIDTH, height: voucher ? VOUCHER_ADDRESS.height : TAB_TOP - 32 }} aria-label="Party address" title={(party?.addresses.length ?? 0) > 1 ? "Double-click to choose another address of the party" : "Closing balance, address, telephone, GST number, opening balance, credit days and limit"} onDoubleClick={() => { if (book && party && !voucher && party.addresses.length > 1) setAddressPick(party); }}>
+                {!zone && <span className="ent-label" style={{ right: PARTY_RIGHT + PARTY_WIDTH + 6, top: voucher ? VOUCHER_ADDRESS.top : 28, width: 74 }}>Address</span>}
+                <dl className="ent-address" style={zone ? { left: zone.left, top: ZONE_ADDR_TOP, width: billWidth(zone), height: zone.expense && !zone.ship ? ZONE_EXPENSE_ADDR_HEIGHT : ZONE_ADDR_HEIGHT } : { right: PARTY_RIGHT, top: voucher ? VOUCHER_ADDRESS.top : 28, width: PARTY_WIDTH, height: voucher ? VOUCHER_ADDRESS.height : TAB_TOP - 32 }} aria-label="Party address" title={(party?.addresses.length ?? 0) > 1 ? "Double-click to choose another address of the party" : "Closing balance, address, telephone, GST number, opening balance, credit days and limit"} onDoubleClick={() => { if (book && party && !voucher && party.addresses.length > 1) setAddressPick(party); }}>
                   {addressFields(party?.address ?? []).map((item, index) => (
                     <div key={index} className={`ent-addr-item ${item.value.length > 26 || /^(address|ship to|email id|emil id|website)$/i.test(item.label) ? "ent-addr-wide" : ""}`}>
                       <dt>{item.label}</dt>
@@ -2297,8 +2348,16 @@ ${reply.report.summary.fullDocNo}`, "Delete (dry run)");
                 </dl>
               </>
             )}
+            {def?.shipTo && zone && (
+              <ShipToBox code={party?.code ?? 0} value={shipTo} onChange={setShipTo} call={call} say={say} hold={addressPick !== null} top={TAB_TOP} quiet={isRestored} partyName={party?.name ?? ""}
+                focusSignal={shipFocus} onDone={() => afterParty(shipNext.current)}
+                headingStyle={{ left: shipLeft(zone), top: ZONE_HEAD_TOP, width: 56, height: 18, textAlign: "left" }}
+                comboStyle={{ left: `calc(${shipLeft(zone)} + 58px)`, top: ZONE_HEAD_TOP - 3, width: `calc(${shipWidth(zone)} - 58px)`, height: 20 }}
+                nameStyle={{ left: shipLeft(zone), top: ZONE_BOX_TOP, width: shipWidth(zone) }}
+                boxStyle={{ left: shipLeft(zone), top: ZONE_ADDR_TOP, width: shipWidth(zone), height: zone.expense ? ZONE_EXPENSE_ADDR_HEIGHT : ZONE_ADDR_HEIGHT }} />
+            )}
             {/* The mode (EDIT for an entry opened from Find / Edit, else ADD) sits after the Debit / Credit label on the register's row, with a margin. */}
-            {book && <span className={`ent-mode ${isRestored ? "" : "ent-mode-add"}`} style={{ left: (voucher ? VOUCHER_SIDE_LEFT : 406) + 55 + 12, top: 6 }} title={isRestored ? "An entry opened from Find / Edit" : "A new entry"}>{isRestored ? "EDIT" : "ADD"}</span>}
+            {book && <span className={`ent-mode ${isRestored ? "" : "ent-mode-add"}`} style={voucher ? { left: VOUCHER_SIDE_LEFT + 55 + 12, top: 6 } : { left: 406, top: 28 }} title={isRestored ? "An entry opened from Find / Edit" : "A new entry"}>{isRestored ? "EDIT" : "ADD"}</span>}
           </div>
 
           {helpKind && shownHelp && (
@@ -2364,7 +2423,7 @@ ${reply.report.summary.fullDocNo}`, "Delete (dry run)");
             </div>
           )}
 
-          {addressPick && <AddressPick name={addressPick.name} rows={addressPick.addresses} current={addressPick.addressId} onChoose={(id) => void pickAddress(id)} onEscape={() => void pickAddress(null)} />}
+          {addressPick && <AddressPick name={addressPick.name} heading={def?.shipTo ? "BILL TO" : undefined} top={def?.shipTo ? TAB_TOP : undefined} rows={addressPick.addresses} current={addressPick.addressId} onChoose={(id) => void pickAddress(id)} onEscape={() => void pickAddress(null)} />}
 
           {view && (
             <div className="ent-tabs" style={{ top: TAB_TOP, height: PAGE_HEIGHT + 20 }} inert={!book}>
@@ -2410,6 +2469,8 @@ ${reply.report.summary.fullDocNo}`, "Delete (dry run)");
                         onCellFocus={(row, key) => { cellWas.current[`${row}:${key}`] = lines[row]?.cells[key] ?? ""; }}
                         beforeLeave={stockLeave}
                         columns={shownColumns}
+                        descOptions={descOptions}
+                        onDescSource={(row, source) => setLines((current) => current.map((line, at) => (at === row ? { ...line, cells: { ...line.cells, prn_src: source } } : line)))}
                         frozen={view.product.frozen}
                         lines={lines}
                         uoms={view.uoms}

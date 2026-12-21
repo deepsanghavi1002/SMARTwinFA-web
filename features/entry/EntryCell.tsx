@@ -11,7 +11,12 @@ import type { GridComboPlace } from "../grid/GridCombo";
 import { NO_NUMBER_RULES } from "../grid/rules";
 import type { NumberRules } from "../grid/rules";
 
-export type CellKind = "text" | "number" | "date" | "combo";
+/** descpick: a text box that takes any typing and also has a list (Typing, blank, then the choices): the invoice's Bill Description (PRN_DESC,). */
+export type CellKind = "text" | "number" | "date" | "combo" | "descpick";
+
+/** The first two entries of a descpick list: Typing leaves the box for typing, (blank) empties it. */
+export const DESC_TYPING = "Typing";
+export const DESC_BLANK = "(blank)";
 
 /** Puts the keyboard on an entry cell by its data-cell (a date cell's box sits inside its wrapper). */
 export function focusEntryCell(root: ParentNode | null | undefined, cellId: string): boolean {
@@ -28,8 +33,10 @@ export function focusEntryCell(root: ParentNode | null | undefined, cellId: stri
  * letter typed on it opens the searchable list). No clear (cancel) button: Ctrl+Del still empties
  * a figure. Enter is the screen's (it moves on); `onKeys` sees every other key first.
  */
-export function EntryCell({ kind, cellId, value, onChange, tools, ariaLabel, align = "left", rules = NO_NUMBER_RULES, options, positiveInteger = false, optional = false, clearable = false, onEnter, onKeys }: {
+export function EntryCell({ kind, cellId, onSource, value, onChange, tools, ariaLabel, align = "left", rules = NO_NUMBER_RULES, options, positiveInteger = false, optional = false, clearable = false, onEnter, onKeys }: {
   kind: CellKind;
+  /** descpick: how the text was filled: "type" (typed), "blank", or the key of the product whose description was picked (saved in prod_ledger.print_desc). */
+  onSource?: (source: string) => void;
   /** data-cell: how the screen finds the cell to move to it. */
   cellId: string;
   value: string;
@@ -50,6 +57,52 @@ export function EntryCell({ kind, cellId, value, onChange, tools, ariaLabel, ali
 }) {
   const [combo, setCombo] = useState<{ place: GridComboPlace | null; startWith: string } | null>(null);
   const cell = useRef<HTMLButtonElement>(null);
+  const typed = useRef<HTMLInputElement>(null);
+
+  if (kind === "descpick") {
+    const list = options ?? [];
+    const open = (startWith = "") => setCombo({ place: comboPlace(typed.current, list.map((option) => option.text)), startWith });
+    const back = () => setTimeout(() => { focusEntryCell(document, cellId); }, 0);
+    return (
+      <span className="mp-editor-wrap ent-cell-wrap">
+        <input
+          ref={typed}
+          className="mp-editor ent-cell-input"
+          data-cell={cellId}
+          aria-label={ariaLabel}
+          autoComplete="off"
+          title="Type any text, or Alt+↓ / F4 for the list (Typing, blank, product descriptions)"
+          value={value}
+          onFocus={(event) => event.target.select()}
+          onChange={(event) => { onChange(event.target.value); onSource?.(event.target.value === "" ? "blank" : "type"); }}
+          onKeyDown={(event) => {
+            if ((event.altKey && event.key === "ArrowDown") || event.key === "F4") { event.preventDefault(); open(); return; }
+            if (onKeys?.(event)) return;
+            if (event.key === "Enter") { event.preventDefault(); onEnter(); }
+          }}
+        />
+        <button type="button" tabIndex={-1} className="mp-combo-arrow ent-desc-arrow" aria-label="Show the list" title="Show the list (Alt+↓ or F4)" onMouseDown={(event) => event.preventDefault()} onClick={() => open()}>
+          <svg className="ui-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+        </button>
+        {combo && (
+          <GridCombo
+            options={list}
+            current={value}
+            startWith={combo.startWith}
+            place={combo.place}
+            onPick={(text, step) => {
+              if (text === DESC_BLANK) { onChange(""); onSource?.("blank"); }
+              else if (text === DESC_TYPING) onSource?.("type");
+              else { onChange(text); onSource?.(list.find((option) => option.text === text)?.value ?? "type"); }
+              setCombo(null);
+              if (step === 1 && text !== DESC_TYPING) onEnter(); else back();
+            }}
+            onCancel={() => { setCombo(null); back(); }}
+          />
+        )}
+      </span>
+    );
+  }
 
   if (kind === "combo") {
     const list = options ?? [];

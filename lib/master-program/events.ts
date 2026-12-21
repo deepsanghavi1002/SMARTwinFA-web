@@ -7,7 +7,7 @@ import { replaceSessionValues, blankCoalesceAsText } from "./sql";
 import { SETUP_SCHEMA } from "./session";
 import type { GroupState } from "./types";
 import { isMainField } from "./main-field";
-import { hasChildValues, levelInUse, TREE_LEVEL_PROGRAM } from "./addon-tree";
+import { hasChildProducts, hasChildValues, levelInUse, TREE_LEVEL_PROGRAM } from "./addon-tree";
 
 /**
  * The parts of the grid events that need the database: what C1dg_UpdateGrid_BeforeEdit,
@@ -369,6 +369,7 @@ export async function helpGrid(loader: Loader, request: Omit<EventRequest, "row"
 export async function deleteBlocked(loader: Loader, programId: number, group: GroupState, record: Readonly<Record<string, string>>, rowIndex: number): Promise<string> {
   const { session } = loader;
   if (programId === TREE_LEVEL_PROGRAM) return await levelInUse(loader.client, toInt(record.level_id)) ? `Level Is In Use For Row No.${rowIndex}, So Deletion of Master Not allowed...` : "";
+  if (programId === 8 && await hasChildProducts(loader.client, session.companySchema, toInt(record.prod_key))) return `Child Product Found For Row No.${rowIndex}, So Deletion of Master Not allowed...`;
   if (programId !== 2) return "";
   const subCode = toInt(record.sub_code);
   // Addon tree: a value with values under it stays until they are moved or deleted.

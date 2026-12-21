@@ -157,6 +157,10 @@ export type ReportSelection = Readonly<{
   texts: Readonly<Record<string, string>>;
   /** Options grid: chk_name -> ticked. */
   checks: Readonly<Record<string, boolean>>;
+  /** Run for the Accountwise Multi Reports: the report adds its multi-report changes (the Ledger's BOOKS column). */
+  multi?: boolean;
+  /** Multi Reports, a Book selection: the all-books Register / Day Book run only the books of these types (book_properties keys). Set by the server, never read from a request. */
+  bookTypes?: readonly number[];
 }>;
 
 export type OutputColumn = Readonly<{

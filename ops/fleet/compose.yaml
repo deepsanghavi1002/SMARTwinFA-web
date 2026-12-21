@@ -16,7 +16,10 @@ services:
   portainer:
     image: portainer/portainer-ce:2.33.1
     restart: unless-stopped
-    command: ["-H", "unix:///var/run/docker.sock", "--admin-password-file", "/run/portainer-admin-password"]
+    # --trusted-origins: Portainer refuses any POST (create user, ...) whose Origin differs from the Host it sees. Behind
+    # Cloudflare and the admin site the Host is not the public name, so the public host(s) are listed here
+    # (PORTAINER_TRUSTED_ORIGINS in ops/fleet/.env, comma separated, no https://).
+    command: ["-H", "unix:///var/run/docker.sock", "--admin-password-file", "/run/portainer-admin-password", "--trusted-origins", "${PORTAINER_TRUSTED_ORIGINS:-admin.smartwinfa.com}"]
     mem_limit: 160m
     ports:
       - "${FLEET_BIND:-127.0.0.1}:9000:9000"

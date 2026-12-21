@@ -95,8 +95,12 @@ export function chooseProduct(line: Line, product: ProductChoice, context: Conte
   if (!same && line.cells.prod_return !== undefined) cells.prod_return = line.cells.prod_return;
   cells.prod_key = product.short;
   cells.prod_desc = product.desc;
+  // Bill Description (PRN_DESC,): a newly chosen product brings its own description, which the operator may then type over, blank or pick from the list.
+  if (context.columns.some((column) => column.key === "prn_desc") && (!same || cells.prn_desc === undefined)) { cells.prn_desc = product.desc; cells.prn_src = String(product.key); }
   cells.stock_1 = product.stock1;
   cells.stock_2 = product.stock2;
+  cells.stock_comb = product.stockComb ?? "";
+  cells.prod_family = product.family ?? "";
   if (!same || !cells.uomentry_id) cells.uomentry_id = product.qtyUom;
   if (!same || !cells.rateuom_id) cells.rateuom_id = product.rateUom;
   if (!same) {

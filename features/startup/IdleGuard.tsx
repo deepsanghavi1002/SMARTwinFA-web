@@ -19,7 +19,8 @@ export function autoLogoffSeconds(licence: number): number {
   return 0;
 }
 
-const SAVER_AFTER_SECONDS = 600;
+/** The screen lock after this many seconds with no mouse, key, scroll or touch: 30 minutes, for every company. */
+const SAVER_AFTER_SECONDS = 1800;
 
 export function IdleGuard({ companyGroup, loginName, locked, onLock, onUnlock, onLogoff }: {
   companyGroup: string | null;

@@ -1,4 +1,6 @@
 import { displayValue, Loader } from "../master-program/load";
+import { readShipTo } from "./shipTo";
+import { addonValueOrder } from "./addonOrder";
 import { formatDesktopDate, parseDesktopDate, toDecimal, toInt, toText } from "../master-program/legacy";
 import { SETUP_SCHEMA } from "../master-program/session";
 import { blankCoalesceAsText } from "../master-program/sql";
@@ -67,10 +69,33 @@ export async function productHelp(loader: Loader, entryName: string, firstCombo:
   if (rows.length === 0) return { columns: [], rows: [], frozen: 0, total: "Product Master not found..." };
   const keys = Object.keys(rows[0]);
   const columns = await helpColumns(loader, "HELP_PRODUCT", "X", keys);
+  // Product parent / child (PROD_CHILD_PARENT,): Combined Stock and Position follow the stock columns, as in the entry's product row.
+  if (loader.session.flags.productChildParent) {
+    const family = new Map<number, { stock: string; position: string }>();
+    const found = (await loader.readTable(
+      `WITH fam AS (SELECT p.prod_key, CASE WHEN COALESCE(p.txprod_id, 0) > 0 AND p.txprod_id <> p.prod_key THEN p.txprod_id ELSE p.prod_key END AS root FROM |sys.db|product_master p WHERE p.prod_pos <> 'D'),
+        st AS (SELECT f.root, COALESCE(SUM(b.clsg_pcs), 0) AS stock, COUNT(*) AS members FROM fam f LEFT JOIN |sys.db|prod_balance b ON b.prod_id = f.prod_key AND b.prec_flag = 'RP' GROUP BY f.root)
+        SELECT f.prod_key, f.root, st.stock, st.members FROM fam f JOIN st ON st.root = f.root`,
+    )) ?? [];
+    for (const row of found) {
+      const key = toInt(field(row, "prod_key"));
+      const position = toInt(field(row, "root")) !== key ? "Child" : toInt(field(row, "members")) > 1 ? "Parent" : "None";
+      family.set(key, { stock: toDecimal(field(row, "stock")).toFixed(3), position });
+    }
+    for (const row of rows) {
+      const info = family.get(toInt(row.prod_key));
+      row.stock_comb = info?.stock ?? "";
+      row.prod_position = info?.position ?? "";
+    }
+    const after = Math.max(columns.findIndex((column) => column.key.toLowerCase() === "stock_2"), columns.findIndex((column) => column.key.toLowerCase() === "stock_1"));
+    columns.splice(after + 1, 0,
+      { key: "stock_comb", caption: "Combined Stock", width: 110, align: "R", format: "N3" },
+      { key: "prod_position", caption: "Position", width: 75, align: "L", format: "" });
+  }
   // Only what the help shows and the key travel: 18,000 products with every column would be several megabytes.
   const kept = ["prod_key", ...(filterColumn ? ["pg_filter"] : []), ...columns.map((column) => column.key)];
   const filter = filterColumn
-    ? { caption: text(filterAddon, "fiel_name").trim(), options: await queryOptions(loader, `select sub_name, sub_code from |sys.db|addon_sub where sub_pos <> 'D' and para_id = ${toInt(field(filterAddon, "fiel_key"))} order by sub_name`) }
+    ? { caption: text(filterAddon, "fiel_name").trim(), options: await queryOptions(loader, `select sub_name, sub_code from |sys.db|addon_sub where sub_pos <> 'D' and para_id = ${toInt(field(filterAddon, "fiel_key"))} ${addonValueOrder(toInt(field(filterAddon, "fiel_key")))}`) }
     : undefined;
   return {
     columns,
@@ -203,14 +228,36 @@ export async function productChoice(loader: Loader, entryName: string, firstComb
       if (mrp === 0 && mrpRow) mrp = toDecimal(field(mrpRow, "pl_mrp"));
     }
   }
+  const family = loader.session.flags.productChildParent ? await productFamily(loader, prodKey, toDecimal(field(balance, "clsg_pcs"))) : undefined;
   return {
     ...choice,
     stock1: balance ? toText(displayValue(field(balance, "clsg_pcs"))) : "",
     stock2: balance ? toText(displayValue(field(balance, "clsg_pack"))) : "",
+    ...(family ? { stockComb: family.stock, family: family.position } : {}),
     rate: rate > 0 ? String(rate) : "",
     mrp: mrp > 0 ? String(mrp) : "",
     ...(Object.keys(slabPercs).length > 0 ? { slabPercs } : {}),
   };
+}
+
+/**
+ * Product parent / child: the combined closing stock (the same Stock - 1 figure, summed over the parent and its live children) and the product's
+ * position. A child is a product whose txprod_id is another product; a parent is a product some live child points at; any other is None.
+ */
+async function productFamily(loader: Loader, prodKey: number, own: number): Promise<{ stock: string; position: "Parent" | "Child" | "None" }> {
+  const self = (await loader.readTable(`SELECT COALESCE(txprod_id, 0) AS txprod_id FROM |sys.db|product_master WHERE prod_key = $1`, [prodKey]))?.[0];
+  const up = toInt(field(self, "txprod_id"));
+  const root = up > 0 && up !== prodKey ? up : prodKey;
+  const sums = (await loader.readTable(
+    `SELECT COUNT(*) FILTER (WHERE p.prod_key <> $1) AS members, COALESCE(SUM(b.clsg_pcs), 0) AS stock
+       FROM |sys.db|product_master p LEFT JOIN |sys.db|prod_balance b ON b.prod_id = p.prod_key AND b.prec_flag = 'RP'
+      WHERE p.prod_pos <> 'D' AND (p.prod_key = $1 OR (p.txprod_id = $1 AND p.prod_key <> $1))`,
+    [root],
+  ))?.[0];
+  const members = toInt(field(sums, "members"));
+  if (root !== prodKey) return { stock: toText(displayValue(field(sums, "stock"))), position: "Child" };
+  if (members === 0) return { stock: String(own), position: "None" };
+  return { stock: toText(displayValue(field(sums, "stock"))), position: "Parent" };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -301,6 +348,8 @@ export async function restoreEntry(loader: Loader, entryName: string, firstCombo
     const cells: Record<string, string> = {};
     for (const [key, value] of Object.entries(row)) cells[key.toLowerCase()] = toText(displayValue(value)).trim();
     cells.prod_key = text(row, "prod_short").trim();
+    // Bill Description (PRN_DESC,): what the row was saved with in il_prodcd.
+    if (loader.session.flags.printDescription) { cells.prn_desc = cells.il_prodcd ?? ""; cells.prn_src = cells.print_desc ?? ""; }
     cells.uomentry_id = text(row, "qtyuom_desc").trim();
     cells.rateuom_id = text(row, "rateuom_desc").trim();
     cells._il_key = link ? "" : String(toInt(field(row, "il_key")));
@@ -353,7 +402,7 @@ export async function restoreEntry(loader: Loader, entryName: string, firstCombo
     if (amount > 0) tdsAmount = amount.toFixed(2);
   }
   if (link) for (const name of ["cmb_series", "dtp_date", "tbx_number", "tbx_chlnno", "tbx_entryno", "dtp_chlndate", "dtp_entrydate"]) delete values[name];
-  return { uniqueKey: link ? 0 : uniqueKey, ...(against ? { against } : {}), values, partyCode, addressId, taxGroup, lines, slab, addon, itemSlab, slabTax, tdsAmount };
+  return { uniqueKey: link ? 0 : uniqueKey, ...(against ? { against } : {}), values, partyCode, addressId, shipTo: stock ? null : await readShipTo(loader, ledKey), taxGroup, lines, slab, addon, itemSlab, slabTax, tdsAmount };
 }
 
 /**
@@ -411,7 +460,7 @@ async function restoreVoucher(loader: Loader, entryName: string, firstCombo: Ent
     });
   }
   return {
-    uniqueKey, values, partyCode: 0, addressId: 0, taxGroup: "V", lines: [], slab: {}, addon, itemSlab: {}, slabTax: {}, tdsAmount: "",
+    uniqueKey, values, partyCode: 0, addressId: 0, shipTo: null, taxGroup: "V", lines: [], slab: {}, addon, itemSlab: {}, slabTax: {}, tdsAmount: "",
     voucher: { contra, rows: lines },
   };
 }

@@ -48,6 +48,10 @@ export type MasterSession = Readonly<{
     barcodeReport: boolean;
     productAccountPosting: boolean;
     productChildParent: boolean;
+    /** setup.prn_para holds PRN_DESC,: the invoice's product grid has the Bill Description column. */
+    printDescription: boolean;
+    /** party_para GST_SHIP_TO,: the invoice takes a Ship To (ledger_shipto). */
+    gstShipTo: boolean;
     partyAccode: boolean;
     colMrpActive: boolean;
     productCode: boolean;
@@ -140,6 +144,8 @@ export async function readSession(client: Client, request: SessionRequest): Prom
       barcodeReport: upper("prn_para").includes("BARCODE,"),
       productAccountPosting: toText(setup.i_posting) === "Y",
       productChildParent: upper("item_para").includes("PROD_CHILD_PARENT,"),
+      printDescription: upper("prn_para").includes("PRN_DESC,"),
+      gstShipTo: upper("party_para").includes("GST_SHIP_TO,"),
       partyAccode: upper("party_para").includes("ACCODE,"),
       colMrpActive: !upper("entry_para").includes("X_MRP,"),
       productCode: upper("item_para").includes("PRODCODE,"),

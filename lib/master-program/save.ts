@@ -11,7 +11,7 @@ import type { GroupState } from "./types";
 import { cloudPushFor, replicateAdd, replicateEdit } from "./replicate";
 import type { CloudPush } from "./replicate";
 import { cleanMainValue, isMainField } from "./main-field";
-import { checkAndLogParent, hasChildValues, levelInUse, levelSaveError, parentOf, TREE_LEVEL_PROGRAM } from "./addon-tree";
+import { addonDataName, checkAndLogParent, checkProductParent, hasChildProducts, hasChildValues, levelInUse, levelSaveError, parentOf, TREE_LEVEL_PROGRAM } from "./addon-tree";
 
 /**
  * Btn_Master_AddSave_Click, Btn_Master_EditSave_Click and Selected_RowDelete.
@@ -322,6 +322,7 @@ export async function addSave(client: Client, loader: Loader, request: AddSaveRe
                 case "T":
                   if (toText(source.field_save) !== "") {
                     switch (source.field_save) {
+                      case "sys.firstcombodataname": currentValue = quote(await addonDataName(loader.client, session.companySchema, request.group.firstCombo.value)); break;
                       case "sys.left.firstcombotext":
                         currentValue = quote(request.group.firstCombo.text.slice(0, source.field_savenochr));
                         if (programId === 1) addonType = request.group.firstCombo.text.slice(0, source.field_savenochr);
@@ -382,7 +383,7 @@ export async function addSave(client: Client, loader: Loader, request: AddSaveRe
                       case "sys.SOP_MOULD_KEY":
                       case "sys.SOP_MOULD_CHILD_KEY": currentValue = String(pkTable[0] ?? 0); break;
                     }
-                  } else currentValue = input.fieldInput;
+                  } else currentValue = programId === 2 && saveRow.field.toUpperCase() === "PRIORITY_LEVEL" ? (toInt(input.fieldInput) > 0 ? String(toInt(input.fieldInput)) : "null") : input.fieldInput;
                   break;
                 case "C":
                   currentValue = input.fieldInput.replace(/,/g, "") === "" ? "0" : input.fieldInput.replace(/,/g, "");
@@ -892,6 +893,7 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
                     if (toText(source.field_save) !== "") {
                       switch (source.field_save) {
                         case "sys.left.firstcombotext": fieldValue = quote(request.group.firstCombo.text.slice(0, source.field_savenochr)); break;
+                        case "sys.firstcombodataname": fieldValue = quote(await addonDataName(loader.client, session.companySchema, request.group.firstCombo.value)); break;
                         case "sys.firstcombovalue": fieldValue = request.group.firstCombo.value; break;
                         case "sys.left.thiscombotext": if (cell.length >= source.field_savenochr) fieldValue = quote(cell.slice(0, source.field_savenochr)); break;
                         case "sys.thiscombolistvalue": if (changed) fieldValue = backup; break;
@@ -910,7 +912,10 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
                     }
                     break;
                   case "I":
-                    if (cell.trim() !== "") {
+                    if (programId === 2 && saveRow.field.toUpperCase() === "PRIORITY_LEVEL") {
+                      // Addon Sub master, Priority Level: a positive whole number, or blank (null).
+                      fieldValue = toInt(cell.replace(/,/g, "")) > 0 ? String(toInt(cell.replace(/,/g, ""))) : "null";
+                    } else if (cell.trim() !== "") {
                       switch (source.field_save) {
                         case "sys.firstcombovalue": fieldValue = request.group.firstCombo.value; break;
                         case "sys.thiscombolistvalue": if (changed) fieldValue = cell === "(blank)" ? "null" : backup; break;
@@ -943,7 +948,7 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
                             const rows = await loader.readTable(sql);
                             if (rows) fieldValue = displayValue(Object.values(rows[0])[0]);
                           } else if (changed) fieldValue = cell === "(blank)" ? "null" : backup;
-                          else fieldValue = "0";
+                          else fieldValue = programId === 8 && toText(source.field_name).toUpperCase() === "TXPROD_ID" ? "null" : "0";
                           break;
                         case "sys.thisaddoncombo": if (changed) { fieldValue = quote(cell); extraName = saveRow.field.toLowerCase().replace("txt_", "key_"); extraValue = backup; } break;
                         case "sys.pruom": fieldValue = "5"; break;
@@ -1083,6 +1088,9 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
       if (programId === TREE_LEVEL_PROGRAM && record.deleted && await levelInUse(client, toInt(valueOf("level_id")))) throw new Error("Level Is In Use, So Deletion of Master Not allowed...");
       const treeValue = programId === 2 ? toInt(valueOf("sub_code")) : 0;
       if (record.deleted && treeValue > 0 && await hasChildValues(client, session.companySchema, treeValue)) throw new Error("Child Record Found, So Deletion of Master Not allowed...");
+      if (programId === 8 && productId > 0) {
+        if (record.deleted && await hasChildProducts(client, session.companySchema, productId)) throw new Error("Child Product Found, So Deletion of Master Not allowed...");
+      }
       const parentBefore = treeValue > 0 && !record.deleted ? await parentOf(client, session.companySchema, treeValue) : null;
       const changeWatch = !boolRunDelete && !record.deleted && (programId === 14 || programId === 8) ? await addonChangeBefore(client, session.companySchema, programId, programId === 14 ? (pkTable[0] ?? 0) : productId) : null;
       for (const raw of queries) {
@@ -1097,6 +1105,7 @@ export async function editSave(client: Client, loader: Loader, request: EditSave
         await runStatement(client, sql);
       }
       if (changeWatch) statements.push(...await addonChangeAfter(client, changeWatch));
+      if (programId === 8 && !record.deleted && productId > 0 && session.flags.productChildParent) await checkProductParent(client, session.companySchema, productId);
       if (parentBefore !== null) statements.push(...await checkAndLogParent(client, session.companySchema, treeValue, parentBefore));
       if (session.flags.logFileSpecial) statements.push(...await specialLog(loader, programId, request, prepared, pkTable[0] ?? 0, { kind: "update", tableName: grid.updateTables[0] ?? "", deleted: record.deleted, values: record.values, shown: shownSource }));
       if (!boolRunDelete) {

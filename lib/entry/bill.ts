@@ -73,8 +73,11 @@ export async function entryBill(loader: Loader, entryName: string, firstCombo: E
     };
   }
   const partyName = entry.values.tbx_partyname ?? "";
-  const billTo = await partyAt(loader, entry.partyCode, 1, partyName);
-  const shipTo = entry.addressId > 1 ? await partyAt(loader, entry.partyCode, entry.addressId, partyName) : billTo;
+  const billTo = await partyAt(loader, entry.partyCode, session.flags.gstShipTo && entry.addressId > 1 ? entry.addressId : 1, partyName);
+  const saved = entry.shipTo;
+  const shipTo: BillParty = saved
+    ? { name: saved.name, lines: [saved.addr1, saved.addr2, saved.addr3, [saved.city, saved.pin].filter(Boolean).join(" - ")], gstin: saved.gst, state: saved.stateName, pan: saved.pan, phone: saved.phone }
+    : entry.addressId > 1 && !session.flags.gstShipTo ? await partyAt(loader, entry.partyCode, entry.addressId, partyName) : billTo;
   // The account addons marked "print on the document" (addon_fld fiel_docprint Y), each with the value this entry holds.
   const printAddons = (await loader.readTable(`SELECT fiel_key, fiel_name FROM |sys.db|addon_fld WHERE fiel_relate = 'A' AND fiel_pos <> 'D' AND BTRIM(fiel_docprint::text) = 'Y' ORDER BY fiel_key`)) ?? [];
   const addons = printAddons.map((item) => ({ label: properHeading(text(item, "fiel_name")), value: (entry.addon[toInt(field(item, "fiel_key"))] ?? "").trim() })).filter((item) => item.value !== "");

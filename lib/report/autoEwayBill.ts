@@ -1,4 +1,5 @@
 import type { Loader } from "../master-program/load";
+import { readShipToMany } from "../entry/shipTo";
 import { ResultTable } from "./call";
 import { desktopDate } from "./formula";
 import type { ReportPlan } from "./generate";
@@ -25,6 +26,13 @@ export async function autoEwayBill(loader: Loader, plan: ReportPlan): Promise<Re
     + ` FROM ${db}ledger led LEFT JOIN ${db}account ac ON ac.code = led.code LEFT JOIN ${db}address addr ON addr.code = ac.code LEFT JOIN ${db}idopt_master idopt ON idopt.idopt_key = addr.state_id`
     + ` LEFT JOIN ${db}addon_aentry aent ON aent.aona_ledid = led.led_key LEFT JOIN ${db}addon_data adata ON adata.code = ac.code`
     + ` WHERE led.doc_pos <> 'D' AND addr.address_id = 1 AND ${pending} AND led.doc_date = $1::date AND led.book = 8 ORDER BY led.doc_no`, [desktopDate(call.upto)])).rows;
+
+  // GST_SHIP_TO,: a bill with a Ship To goes to the ship-to's name, address, GST number and state.
+  const ships = await readShipToMany(loader, lines.map((row) => Number(row.led_key)));
+  for (const row of lines) {
+    const ship = ships.get(Number(row.led_key));
+    if (ship) Object.assign(row, { name: ship.name, address_1: ship.addr1, address_2: [ship.addr2, ship.addr3].filter(Boolean).join(", "), city: ship.city, pin_code: ship.pin, gst_no: ship.gst, opt_desc: ship.stateName, opt_short: ship.stateCode });
+  }
 
   const table = new ResultTable();
   const columns = ["led_key", "code", "DOC_NO", "supply_type", "sub_supply_type", "eway_doc_type", "trp_mode", "distance_km", "eway_veh_type", "name", "address_1", "address_2", "city", "pin_code", "gst_no", "opt_Desc", "opt_short", "amount", "input_vehno"];

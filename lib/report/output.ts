@@ -187,6 +187,7 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
   const stockSummaryFormat = reportKey === 29 || (reportKey === 17 && (call.fcText.toUpperCase() === "SUMMARY" || call.fcValue === 2));
   if (reportKey === 17 && stockSummaryFormat) hidden.push("SELECTED_DATE", "FULL_DOCNO", "NAME", "TRN2", "BAL_FACT", "ADD_FACT", "LESS_FACT", "UOM2", ...(call.checkQuery.includes("CHK_AGECOL,") ? [] : ["DAYS"]), "PROD_KEY", "FORM_CODE", "DOC_NO1", "BUNDLE", "PACKING");
   if (reportKey === 17 && stockSummaryFormat === false) hidden.push("PROD_KEY");
+  if (reportKey === 17) hidden.push("SMART_PARENT_GROUP");
   // The Ledger drops the factor columns (second unit) unless Factor is ticked.
   if (reportKey === 17 && stockSummaryFormat === false && !call.checkQuery.includes("CHK_FACTOR,")) hidden.push("TRN2", "BAL_FACT", "ADD_FACT", "LESS_FACT", "UOM2");
   if (reportKey === 1 && table.has("closing_bal")) cashBookTotals(plan);
@@ -217,6 +218,8 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
   if (reportKey === 279 && !grouping.includes("SMART_SELECTED_ADDON1")) grouping.push("SMART_SELECTED_ADDON1");
   // Addon Details subtotals on the account (SMART_NAME) inside any addon groups.
   if (reportKey === 264 && !grouping.includes("SMART_NAME")) grouping.push("SMART_NAME");
+  // Stock Summary, Parent-Childwise group summary: a subtotal under each parent with its children, and one for the products with no parent (productFamily.ts).
+  if (reportKey === 17 && table.has("SMART_PARENT_GROUP") && !grouping.includes("SMART_PARENT_GROUP")) grouping.push("SMART_PARENT_GROUP");
   const multiYearTop = reportKey === 267 && !call.checkQuery.includes("CHK_YEARCOL,");
   if (multiYearTop && !grouping.includes("YEAR_NAME")) grouping.push("YEAR_NAME");
   const formatted = call.formating !== "";
@@ -292,8 +295,8 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
       base.visible = false;
     } else if (kind === "decimal") {
       // A run-time number column joins the subtotals (not a closing or a rate).
-      if (!subtotalColumns.includes(name) && !name.toUpperCase().includes("CLOSING") && !name.toUpperCase().includes("RATE")) subtotalColumns.push(name);
-      base.decimals = 2;
+      if (!subtotalColumns.includes(name) && !name.toUpperCase().includes("CLOSING") && !name.toUpperCase().includes("RATE") && name.toUpperCase() !== "COMBINED_STOCK") subtotalColumns.push(name);
+      base.decimals = reportKey === 17 && name.toUpperCase() === "COMBINED_STOCK" ? 4 : 2;
       base.align = "R";
       // Wide enough for the column's subtotal (its largest possible figure is the sum of the figures), as bold as it is drawn.
       const widest = formatNumber(table.rows.reduce((sum, row) => sum + Math.abs(num(row[name])), 0), 2).length;
@@ -303,6 +306,8 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
       base.caption = name.toUpperCase().includes("DR_CR") ? name.toUpperCase().replace("DR_CR", "##").replace(/_/g, " ") : name.toUpperCase().replace(/_/g, " ");
       base.width = Math.min(260, Math.max(60, base.caption.length * 8, ...table.rows.slice(0, 200).map((row) => cellString(row[name]).length * 7)));
     }
+    // Register: every slab column (the run-time columns, none of them in the setup's column list) is 100 wide; Gross Tot and Net Amount 110, Rounding 70.
+    if (reportKey === 3 && base.visible && !settings && !plan.fixColumns.has(name) && !FIX_COLUMN_NAMES.has(name.toUpperCase())) base.width = ["GROSS_TOT", "NET_AMOUNT"].includes(name.toUpperCase()) ? 110 : name.toUpperCase() === "ROUNDING" ? 70 : 100;
     if (reportKey === 17 && name.toUpperCase() === "AGE_OPENING") base.caption = "OPENING";
     // Stock (17), licence 21: the quantity columns (opening, add, less, closing, the factor columns, Min Qty and Max Qty) show 4 decimals.
     if (reportKey === 17 && call.licence === 21 && ["OPENING", "ADD_QTY", "LESS_QTY", "CLSG_QTY", "ADD_FACT", "LESS_FACT", "BAL_FACT", "MIN_QTY", "MAX_QTY"].includes(name.toUpperCase())) base.decimals = 4;
@@ -369,15 +374,30 @@ export async function buildOutput(loader: Loader, plan: ReportPlan, table: Resul
       headingColumn = "HEADING_COLUMN_BY_SYSTEM";
     } else headingColumn = columns[at].name;
   }
+  // Clearance (21): PB and PO are run-time columns (not in the setup): 30 wide on screen (the grid draws 1.2 x the stored width, 30 at least).
+  if (reportKey === 21) for (const column of columns) if (["PB", "PO"].includes(column.name.toUpperCase())) column.width = 25;
   // Ageing (5): the document column is wide enough that a party's "* Subtotal For : name" line (it runs over the date cell too, but stops at the first figure) reads whole.
   if (reportKey === 5) {
     const documents = columns.find((column) => column.name.toUpperCase() === "FULL_DOCNO");
     const nameColumn = table.name("SMART_NAME");
     if (documents && nameColumn) documents.width = Math.max(documents.width, Math.min(240, (Math.max(0, ...table.rows.slice(0, 3000).map((row) => cellString(row[nameColumn]).length)) + 18) * 7 - 90));
+    // Net Amount (a run-time column, last) is as wide as Pending.
+    const net = columns.find((column) => column.name.toUpperCase() === "NET_AMOUNT");
+    const pending = columns.find((column) => column.name.toUpperCase() === "PENDING");
+    if (net && pending) net.width = pending.width;
   }
   // Stock (17) Summary: a wide Particulars column, for the product descriptions.
   if (reportKey === 17 && stockSummaryFormat) for (const column of columns) if (column.name === "HEADING_COLUMN_BY_SYSTEM") column.width = Math.max(column.width, 380);
   // Stock (17): the Opening column stands right after Particulars (it is not in the setup's output columns, so it would come last).
+  // Product parent / child columns of the Stock Summary: Combined Stock as wide as the closing quantity, Popularity % as wide as Position.
+  if (reportKey === 17) {
+    const widthOf = (name: string) => columns.find((column) => column.name.toUpperCase() === name)?.width;
+    for (const [name, like] of [["COMBINED_STOCK", "CLSG_QTY"], ["POPULARITY_%", "POSITION"]] as const) {
+      const target = columns.find((column) => column.name.toUpperCase() === name);
+      const width = widthOf(like);
+      if (target && width) target.width = width;
+    }
+  }
   if (reportKey === 17) {
     const opening = columns.findIndex((column) => column.name.toUpperCase() === "OPENING");
     const heading = columns.findIndex((column) => column.name === "HEADING_COLUMN_BY_SYSTEM" && column.visible);

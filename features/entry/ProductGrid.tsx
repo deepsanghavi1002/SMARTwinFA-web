@@ -30,9 +30,13 @@ const BLANK_WINDOW = 30;
  */
 export function ProductGrid({
   columns, frozen, lines, uoms, totals, decimals, style, totalsStyle, productText, locked, tools, amountOpen, beforeLeave,
-  onCell, onCellFocus, onProductText, onProductKeys, onRateStock, onRateFocus, onProductFocus, onProductBlur, onDeleteRow, lastEditRow, onLeaveProducts, onProductClick,
+  descOptions, onDescSource, onCell, onCellFocus, onProductText, onProductKeys, onRateStock, onRateFocus, onProductFocus, onProductBlur, onDeleteRow, lastEditRow, onLeaveProducts, onProductClick,
 }: {
   columns: readonly EntryColumn[];
+  /** The list of the Bill Description cell (PRN_DESC,): Typing, (blank), then every product description. */
+  descOptions?: readonly EntryOption[];
+  /** How the Bill Description of a row was filled (type / blank / a product key), for prod_ledger.print_desc. */
+  onDescSource?: (row: number, source: string) => void;
   frozen: number;
   lines: readonly Line[];
   uoms: readonly EntryOption[];
@@ -100,6 +104,7 @@ export function ProductGrid({
 
   const focusCell = (row: number, key: string) => focusEntryCell(grid.current, `${row}:${key}`);
   const kindOf = (column: EntryColumn): CellKind => {
+    if (column.key.toLowerCase() === "prn_desc") return "descpick";
     const list = listOf(column);
     if (list && list.length > 0) return "combo";
     if (column.fieldType === "D") return "date";
@@ -159,11 +164,12 @@ export function ProductGrid({
         cellId={`${row}:${column.key}`}
         value={value}
         onChange={(next) => onCell(row, key, next)}
+        onSource={lower === "prn_desc" ? (source) => onDescSource?.(row, source) : undefined}
         tools={tools}
         ariaLabel={`${column.caption}, row ${row + 1}`}
         align={align(column)}
         rules={{ ...numberRules(column.setup), decimals: decimals(lower) }}
-        options={listOf(column)}
+        options={lower === "prn_desc" ? descOptions : listOf(column)}
         onEnter={() => next(row, column.key)}
         onKeys={(event) => cellKeys(event, row, column.key)}
       />

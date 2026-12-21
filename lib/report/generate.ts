@@ -420,6 +420,8 @@ export async function planReport(loader: Loader, reportName: string, selection: 
   let groupsAsHeadings = false;
   let carryForward = false;
   let printFormat = false;
+  // Stock report, Summary, Parent-Childwise group summary (a virtual option of lib/report/setup.ts, not in report_checkbox).
+  if (reportKey === 17 && session.flags.productChildParent && selection.checks.CHK_PARENT_CHILD === true) checkQuery += "CHK_PARENT_CHILD,";
   for (const row of checkRows) {
     const name = text(row, "chk_name");
     let value = name in selection.checks ? selection.checks[name] === true : flag(row, "chk_default_value");

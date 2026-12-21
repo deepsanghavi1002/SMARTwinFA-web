@@ -172,6 +172,12 @@ export function ReportCombine({ reportName, menuShortName, title, onClose, zoomA
   const [addonField, setAddonField] = useState("");
   const [focusHelp, setFocusHelp] = useState(0);
   const [output, setOutput] = useState<ReportOutput | null>(null);
+  /** Accountwise Multi Reports: the Filter list ticks the reports wanted, each is a tab of the output, made when it is first opened. */
+  const isMulti = reportName === "REPORT_MULTI_ACCOUNTWISE";
+  const [multiWanted, setMultiWanted] = useState<string[] | null>(null);
+  const [multiTabs, setMultiTabs] = useState<Record<string, { output?: ReportOutput; error?: string; busy?: boolean }>>({});
+  const [multiActive, setMultiActive] = useState("");
+  const multiSelectionRef = useRef<ReportSelection | null>(null);
   /** Each generation starts the output grid afresh (cursor, tree, borders). */
   const [outputRun, setOutputRun] = useState(0);
   const [message, setMessage] = useState("");
@@ -315,7 +321,8 @@ export function ReportCombine({ reportName, menuShortName, title, onClose, zoomA
   /** Ticking a group shows its help tab (MoveFocus); an addon group shows its own subs in the addon grid. */
   const tickGroup = (item: ControlItem, on: boolean) => {
     setGroups((current) => {
-      const next = on ? [...current.filter((key) => key !== itemKey(item)), itemKey(item)] : current.filter((key) => key !== itemKey(item));
+      const next = isMulti ? (on ? [itemKey(item)] : []) : on ? [...current.filter((key) => key !== itemKey(item)), itemKey(item)] : current.filter((key) => key !== itemKey(item));
+      if (isMulti && on && !current.includes(itemKey(item))) setTicks((now) => Object.fromEntries(Object.keys(now).map((grid) => [grid, new Set<string>()])));
       if (next.length === 0 && checks.CHK_GRPASHD) {
         setCheck("CHK_GRPASHD", false);
       }
@@ -403,6 +410,19 @@ export function ReportCombine({ reportName, menuShortName, title, onClose, zoomA
 
   /** The selection the output was generated from, for Create Group. */
   const generatedWith = useRef<ReportSelection | null>(null);
+  const multiItems = () => control("lbox_Filter")?.items ?? [];
+  const multiWantedKeys = () => { const all = multiItems().map(itemKey); return multiWanted ? all.filter((key) => multiWanted.includes(key)) : all; };
+  const multiRun = async (key: string) => {
+    const item = multiItems().find((entry) => itemKey(entry) === key);
+    if (!item || !multiSelectionRef.current) return;
+    setMultiTabs((now) => ({ ...now, [key]: { busy: true } }));
+    try {
+      const reply = await call<{ output: ReportOutput }>("multi-run", { tab: item.text, selection: multiSelectionRef.current });
+      setMultiTabs((now) => ({ ...now, [key]: reply.refusal ? { error: reply.refusal.message } : { output: reply.output } }));
+    } catch (error) {
+      setMultiTabs((now) => ({ ...now, [key]: { error: error instanceof Error ? error.message : String(error) } }));
+    }
+  };
   /** The dates the output on screen is for (Compare periods). */
   const [generatedPeriod, setGeneratedPeriod] = useState({ from: "", upto: "" });
   // Btn_ok_Click: GenerateReport.
@@ -411,6 +431,19 @@ export function ReportCombine({ reportName, menuShortName, title, onClose, zoomA
     if (!def.ported) {
       await messageBox.alert(`${def.head || title} is not available in the web version yet.\nIts output has not been ported; the selection can be seen but not run.`, "Not ported yet");
       return false;
+    }
+    if (isMulti) {
+      const wanted = multiWantedKeys();
+      if (groups.length === 0) { await messageBox.alert("Tick one of Account, Book, Schedule or an addon in the Group list", "Accountwise Multi Reports"); return false; }
+      if (wanted.length === 0) { await messageBox.alert("Tick at least one report in the Filter list", "Accountwise Multi Reports"); return false; }
+      saveLastDates({ from, upto });
+      multiSelectionRef.current = selectionNow();
+      setGeneratedPeriod({ from, upto });
+      setMultiTabs({});
+      setMultiActive(wanted[0]);
+      void multiRun(wanted[0]);
+      setTab("output");
+      return true;
     }
     if (def.dates.fromVisible && def.dates.uptoVisible && from === upto) {
       const yes = await messageBox.confirm(`It Seems You Have Selected From And Upto Date\nSame As ${from}\nIt Will Generate Report Only For ${from}\n\nAre You Sure You Want To Continue?`, "Same Date Selection");
@@ -675,14 +708,28 @@ This cannot be undone. Are you sure you want to continue?`, "Auto Billing Genera
 
   /** C1_CHECKBOX, the Report Options: the first tab of the help grids, ticked like them. */
   const optionsHelp = useMemo<HelpGridData | null>(() => {
-    const shown = def?.checkboxes.filter((check) => check.visible) ?? [];
+    // Parent-Childwise group summary: an option of the Stock report's Summary only.
+    const summary = def?.firstCombo?.options.find((option) => option.value === first)?.text.trim().toUpperCase() === "SUMMARY";
+    const shown = def?.checkboxes.filter((check) => check.visible && (check.name !== "CHK_PARENT_CHILD" || summary)) ?? [];
     if (shown.length === 0 || (def && isTransfer(def.key))) return null;
+    // Accountwise Multi Reports: a caption reads "Option - Reports"; what follows the hyphen goes in its own In Report column.
+    if (isMulti) {
+      const split = (caption: string) => { const at = caption.lastIndexOf(" - "); return at < 0 ? [caption, ""] : [caption.slice(0, at), caption.slice(at + 3)]; };
+      return {
+        grid: OPTIONS_GRID, helpId: "", keyColumn: "name", frozen: 0,
+        columns: [
+          { key: "caption", caption: "SELECTION FOR", width: 330, visible: true, type: "T", decimals: 0, align: "L" },
+          { key: "inReport", caption: "IN REPORT", width: 230, visible: true, type: "T", decimals: 0, align: "L" },
+        ],
+        rows: shown.map((check) => { const [caption, inReport] = split(check.caption); return { name: check.name, caption, inReport }; }),
+      };
+    }
     return {
       grid: OPTIONS_GRID, helpId: "", keyColumn: "name", frozen: 0,
       columns: [{ key: "caption", caption: "SELECTION FOR", width: 460, visible: true, type: "T", decimals: 0, align: "L" }],
       rows: shown.map((check) => ({ name: check.name, caption: check.caption })),
     };
-  }, [def]);
+  }, [def, first, isMulti]);
   const addonFilter = useCallback((row: Readonly<Record<string, string>>) => addonField === "" || (row.fiel_key ?? row.FIEL_KEY) === addonField, [addonField]);
 
   if (fatal) return <div className="mp-screen"><div className="mp-combos"><b>{title}</b></div><p className="mp-fatal" role="alert">{fatal}</p></div>;
@@ -716,7 +763,7 @@ This cannot be undone. Are you sure you want to continue?`, "Auto Billing Genera
   };
   const optionTicks = new Set(Object.entries(checks).filter(([, on]) => on).map(([name]) => name));
   // The transfers have nothing to pick in the Format list (its only entry is None), so it is not shown.
-  const pickLists = def?.controls.filter((candidate) => candidate.name !== "lbchk_Group" && candidate.type === "L" && !isTransfer(def.key)) ?? [];
+  const pickLists = def?.controls.filter((candidate) => candidate.name !== "lbchk_Group" && candidate.type === "L" && !isTransfer(def.key) && !(isMulti && candidate.name === "lbox_Filter")) ?? [];
   const tickLists = def?.controls.filter((candidate) => candidate.name !== "lbchk_Group" && candidate.type === "K") ?? [];
   /** Tab out of a help grid: on to the list after the groups (Shift+Tab: back to the groups). */
   const tabOutOfHelp = (back: boolean) => {
@@ -752,6 +799,16 @@ This cannot be undone. Are you sure you want to continue?`, "Auto Billing Genera
                 onTick={(key, on) => { const item = groupControl.items.find((candidate) => itemKey(candidate) === key); if (item) tickGroup(item, on); }}
                 onEnter={() => say("", "Space : Tick / ↑↓ : Move")}
                 onActive={(key) => { const item = groupControl.items.find((candidate) => itemKey(candidate) === key); if (item) setMessage(`Tick to filter data with selected ${item.text}`); if (item?.showControls) { setHelpTab(item.showControls); if (Number(item.value) > 0) setAddonField(item.value); } }}
+              />
+            )}
+            {isMulti && (
+              <ReportList
+                caption="Filter"
+                mode="tick"
+                entries={multiItems().map((item) => ({ key: itemKey(item), text: item.text }))}
+                chosen={multiWantedKeys()}
+                onTick={(key, on) => setMultiWanted((current) => { const base = current ?? multiItems().map(itemKey); return on ? [...base.filter((entry) => entry !== key), key] : base.filter((entry) => entry !== key); })}
+                onEnter={() => say("Tick the reports wanted, each is a tab of the output", "Space : Tick / ↑↓ : Move")}
               />
             )}
             {pickLists.map((list) => (
@@ -907,7 +964,44 @@ This cannot be undone. Are you sure you want to continue?`, "Auto Billing Genera
         </div>
       )}
 
-      {tab === "output" && output && def && (
+      {tab === "output" && isMulti && def && (
+        <div className="mar-result">
+          <div className="mar-tabs" role="tablist">
+            {multiItems().filter((item) => multiWantedKeys().includes(itemKey(item))).map((item) => (
+              <button key={itemKey(item)} type="button" role="tab" aria-selected={multiActive === itemKey(item)} className={multiActive === itemKey(item) ? "mar-tab mar-tab-on" : "mar-tab"} onClick={() => { setMultiActive(itemKey(item)); if (!multiTabs[itemKey(item)]) void multiRun(itemKey(item)); }}>{item.text}</button>
+            ))}
+          </div>
+          <div className="mar-grid">
+            {multiTabs[multiActive]?.busy && <div className="mar-note" role="status">Generating…</div>}
+            {multiTabs[multiActive]?.error && <div className="mar-note" role="alert">{multiTabs[multiActive]?.error}</div>}
+            {multiTabs[multiActive]?.output && (
+              <OutputGrid
+                key={`${multiActive}-${multiTabs[multiActive]!.output!.rows.length}`}
+                output={multiTabs[multiActive]!.output!}
+                fallbackTitle={title}
+                companyName={selection?.companyName ?? ""}
+                userName={selection?.loginName ?? ""}
+                rights={def.rights}
+                busy={Boolean(busy)}
+                onRefresh={() => void multiRun(multiActive)}
+                onQuit={() => void leave()}
+                loadLog={loadLog}
+                loadZoom={loadZoom}
+                generateEinvoice={generateEinvoice}
+                loadGroup={loadGroup}
+                loadCompare={loadCompare}
+                loadDetails={loadDetails}
+                comparePeriod={generatedPeriod}
+                yearStart={def.dates.yearStart}
+                yearEnd={def.dates.yearEnd}
+                onStatus={onGridStatus}
+                onInfo={onGridInfo}
+              />
+            )}
+          </div>
+        </div>
+      )}
+      {tab === "output" && !isMulti && output && def && (
         <OutputGrid
           key={outputRun}
           output={output}
@@ -938,7 +1032,7 @@ This cannot be undone. Are you sure you want to continue?`, "Auto Billing Genera
       </div>
       <div className="rp-vtabs" role="tablist" aria-orientation="vertical">
         <button type="button" role="tab" tabIndex={-1} aria-selected={tab === "select"} className={tab === "select" ? "rp-tab-on" : ""} onClick={() => setTab("select")}>Selection</button>
-        <button type="button" role="tab" tabIndex={-1} aria-selected={tab === "output"} className={tab === "output" ? "rp-tab-on" : ""} disabled={!output} onClick={() => setTab("output")}>Output</button>
+        <button type="button" role="tab" tabIndex={-1} aria-selected={tab === "output"} className={tab === "output" ? "rp-tab-on" : ""} disabled={isMulti ? !multiSelectionRef.current : !output} onClick={() => setTab("output")}>Output</button>
       </div>
       </div>
       <ScreenStatus hotKeys={hotKeys} message={tip || message} error={!tip && messageRed} version={version} rows="" totals={tab === "output" ? gridInfo.totals : ""} />

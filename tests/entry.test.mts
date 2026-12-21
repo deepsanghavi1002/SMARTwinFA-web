@@ -14,7 +14,7 @@ const session = {
   companySchema: "demo27", fromSchema: "demo27", companyKey: 1, companyName: "DEMO", companyGroup: "", licence: 21, coStateName: "", coStateCode: "27", coGstReq: true, businessNature: "",
   yearKey: 1, yearId: "0104202631032027", tarikh1: new Date(2026, 3, 1), tarikh2: new Date(2027, 2, 31), userNo: 1, userType: "AD", loginName: "ADMIN",
   setup: {}, companyWiseRights: false,
-  flags: { imageReq: false, barcodeEntry: false, barcodeReport: false, productAccountPosting: false, productChildParent: false, partyAccode: false, colMrpActive: true, productCode: false, logFileSpecial: false },
+  flags: { imageReq: false, barcodeEntry: false, barcodeReport: false, productAccountPosting: false, productChildParent: false, printDescription: false, gstShipTo: false, partyAccode: false, colMrpActive: true, productCode: false, logFileSpecial: false },
 };
 const values = {
   session, firstCombo: { text: "SALE", value: "16" }, bookKey: 8, type: 0, bookCode: 16, bkDbcode: 2, acDbcode: 1, agBook: 0, agCode: 0, bookActual: true, forBook: 0,

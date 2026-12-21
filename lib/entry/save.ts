@@ -6,6 +6,7 @@ import { round, stockUnits, toNumber } from "./calc";
 import { bookContext, entryProperties, loadBook, partyDetails, seriesDefaults } from "./invoice";
 import type { BookContext } from "./invoice";
 import { productChoice } from "./products";
+import { checkShipTo, shipToStatements } from "./shipTo";
 import { TDS_PURCHASE_LIMIT, tdsBook, tdsInfo, tdsJournal } from "./tds";
 import { BOOK } from "./values";
 import { replaceEntryTokens } from "./values";
@@ -34,6 +35,8 @@ export type SaveInput = Readonly<{
   /** Header and foot box values by lowercase control name (cmb_series, dtp_date, tbx_number ...). */
   values: Readonly<Record<string, string>>;
   party: Readonly<{ code: number; addressId?: number }>;
+  /** The Ship To the screen chose (company parameter GST_SHIP_TO,): checked against the masters when saved. */
+  shipTo?: unknown;
   /** The filled product rows: cells by product grid column. The product is looked up from prodKey. */
   lines: readonly Readonly<{ prodKey: number; cells: Readonly<Record<string, string>> }>[];
   /** The slab grid, one entry per slab row in grid order: the % (or tax text) and amount as typed. */
@@ -744,6 +747,10 @@ async function buildInvoiceSave(loader: Loader, entryName: string, firstCombo: E
     const registerLabel = properCaption(text(await entryProperties(loader, entryName), "first_label_caption"));
     statements.push(specialLogStatement({ ctx, mode, registerLabel, displayCells, party: party?.name ?? "", partyAddon: party?.addon ?? [], columns, slabRows, ledKey }));
   }
+  if (session.flags.gstShipTo && !stock && input.party.code > 0) {
+    const ship = input.shipTo ? await checkShipTo(loader, input.shipTo, input.party.code) : null;
+    statements.push(...shipToStatements(ship, input.party.code, session.userNo, now, mode === "E"));
+  }
   return { statements, presetKeys, summary: { fullDocNo, finalAmount, bookAmount: round(bookAmount, 2), party: input.party.code, ...(renumberedFrom ? { renumberedFrom } : {}) }, warnings };
 }
 
@@ -845,6 +852,16 @@ function runGroup(ctx: Ctx, statements: Statement[], group: Rule[], cells: Recor
     if (name === "") continue;
     // The optional product columns are saved only when the screen has them.
     if (grid && ["bundle", "pack_qty", "loose_qty", "il_leveldesc"].includes(name.toLowerCase()) && !Object.prototype.hasOwnProperty.call(cells, name.toLowerCase())) continue;
+    // Bill Description (PRN_DESC,): what the operator chose or typed goes to il_prodcd only; il_billdesc keeps the product's own description.
+    if (grid && table === "prod_ledger" && ctx.loader.session.flags.printDescription && Object.prototype.hasOwnProperty.call(cells, "prn_desc") && name.toLowerCase() === "il_prodcd") {
+      columns.push(name);
+      values.push(quote(cells.prn_desc ?? ""));
+      // print_desc: "blank", "type", or the key of the product whose description was picked (null when the column is not shown).
+      const shown = (cells.prn_desc ?? "").trim() !== "";
+      columns.push("print_desc");
+      values.push(quote(!shown ? "blank" : (cells.prn_src ?? "") !== "" && cells.prn_src !== "blank" ? cells.prn_src : "type"));
+      continue;
+    }
     const when = text(rule, "upd_when_fld_name");
     if (when !== "") {
       const left = fixedText(ctx, when, (n) => cells[n] ?? "", il);
@@ -1027,6 +1044,7 @@ export async function buildDelete(loader: Loader, entryName: string, firstCombo:
   const rows = (await loader.readTable(`SELECT * FROM |sys.db|prod_ledger WHERE led_id = $1 AND il_pos = 'A' ORDER BY il_key`, [ledKey])) ?? [];
   statements.push({ kind: "sql", label: "slab rows", sql: `DELETE FROM |sys.db|ledger_ext WHERE led_id = ${ledKey}` });
   statements.push({ kind: "sql", label: "addon row", sql: `DELETE FROM |sys.db|addon_aentry WHERE aona_ledid = ${ledKey}` });
+  if (session.flags.gstShipTo) statements.push({ kind: "sql", label: "ship-to row", sql: `DELETE FROM |sys.db|ledger_shipto WHERE led_id = ${ledKey}` });
   // What this entry set off against bills comes off them before its outstanding rows go.
   for (const row of (await loader.readTable(`SELECT out_ag_outid, out_setoff::numeric AS setoff FROM |sys.db|outclear WHERE out_ledid = $1 AND COALESCE(out_ag_outid, 0) > 0`, [ledKey])) ?? []) {
     const bill = toInt(field(row, "out_ag_outid"));

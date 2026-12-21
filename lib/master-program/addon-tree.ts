@@ -1,5 +1,5 @@
 import type { Client } from "pg";
-import { formatDesktopDate, formatDesktopTime, toInt } from "./legacy";
+import { formatDesktopDate, formatDesktopTime, toInt, toText } from "./legacy";
 
 /**
  * One-field addon tree: a value of an addon field marked "TREE," (addon_fld.fiel_err) points to its parent value
@@ -18,6 +18,34 @@ export async function hasChildValues(client: Client, schema: string, subCode: nu
   if (!(subCode > 0) || !(await hasColumn(client, schema, "addon_sub", "parent_id"))) return false;
   const child = await client.query(`SELECT 1 FROM ${schema}.addon_sub WHERE parent_id = $1 AND COALESCE(sub_pos, '') <> 'D' LIMIT 1`, [subCode]);
   return child.rows.length > 0;
+}
+
+/**
+ * Product parent / child (item_para PROD_CHILD_PARENT,): the "Under Parent" column is product_master.txprod_id, the parent's prod_key
+ * (empty or 0 = none; the product's own key = a main product). A parent with a live child (prod_pos not 'D') can't be deleted.
+ */
+export async function hasChildProducts(client: Client, schema: string, prodKey: number): Promise<boolean> {
+  if (!(prodKey > 0) || !(await hasColumn(client, schema, "product_master", "txprod_id"))) return false;
+  const child = await client.query(`SELECT 1 FROM ${schema}.product_master WHERE txprod_id = $1 AND prod_key <> $1 AND COALESCE(prod_pos, '') <> 'D' LIMIT 1`, [prodKey]);
+  return child.rows.length > 0;
+}
+
+/** A product may be its own parent, but not sit under a product that is itself a child, nor under another while it has children. */
+export async function checkProductParent(client: Client, schema: string, prodKey: number): Promise<void> {
+  if (!(prodKey > 0) || !(await hasColumn(client, schema, "product_master", "txprod_id"))) return;
+  const row = (await client.query(`SELECT txprod_id FROM ${schema}.product_master WHERE prod_key = $1`, [prodKey])).rows[0];
+  const parent = row ? toInt(row.txprod_id) : 0;
+  if (!(parent > 0) || parent === prodKey) return;
+  const up = (await client.query(`SELECT txprod_id, prod_pos FROM ${schema}.product_master WHERE prod_key = $1`, [parent])).rows[0];
+  if (!up || up.prod_pos === "D") throw new Error("Parent Product not found");
+  if (toInt(up.txprod_id) > 0 && toInt(up.txprod_id) !== parent) throw new Error("Parent Product is itself a child product; choose a main product");
+  if (await hasChildProducts(client, schema, prodKey)) throw new Error("This product already has child products, so it cannot be placed under another product");
+}
+
+/** The data name (addon_fld.fiel_save, not editable once saved) of an addon field: what tree_level.field_name holds. */
+export async function addonDataName(client: Client, schema: string, fieldKey: string): Promise<string> {
+  const found = await client.query(`SELECT UPPER(BTRIM(fiel_save)) AS name FROM ${schema}.addon_fld WHERE fiel_key = $1`, [toInt(fieldKey)]);
+  return toText(found.rows[0]?.name);
 }
 
 /** MASTER_TREE_LEVEL: the level names of the tree fields, in smart_system.tree_level (common to all companies). */

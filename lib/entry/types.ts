@@ -1,4 +1,5 @@
 import type { EntryColumn, EntryOption } from "../small-entry/types";
+import type { ShipTo } from "./shipTo";
 import type { ProductUnits } from "./calc";
 
 /**
@@ -24,6 +25,8 @@ export type InvoiceDefinition = Readonly<{
   rights: Readonly<{ restricted: boolean; add: boolean; edit: boolean; delete: boolean; modulePassword: boolean }>;
   /** Toolbar buttons the company setup shows (DOC_UPLOAD, logfile S, e-invoice). */
   buttons: Readonly<{ upload: boolean; einvoice: boolean; log: boolean }>;
+  /** party_para GST_SHIP_TO,: the bill takes a Ship To (not a voucher). */
+  shipTo: boolean;
   /** Tabs the company shows: Outstanding (not licence 17), E-Way Bill (GST companies, invoices). */
   tabs: Readonly<{ outstanding: boolean; eway: boolean }>;
   /** E-invoice companies hide the E-Way date and validity boxes. */
@@ -152,6 +155,9 @@ export type ProductChoice = Readonly<{
   desc: string;
   stock1: string;
   stock2: string;
+  /** Product parent / child (PROD_CHILD_PARENT,): the family's combined closing stock (Stock - 1 unit) and the product's position: Parent, Child or None. */
+  stockComb?: string;
+  family?: string;
   /** Q.UOM and R.UOM shorts (issue units for a sale, receipt units for a purchase). */
   qtyUom: string;
   rateUom: string;
@@ -177,6 +183,8 @@ export type RestoredEntry = Readonly<{
   partyCode: number;
   /** ledger.ent_address_id: the party address the entry was saved with (0 when none). */
   addressId: number;
+  /** The Ship To saved with the bill (GST_SHIP_TO,), null when none. */
+  shipTo: ShipTo | null;
   taxGroup: "G" | "I" | "V";
   /** Product rows: cells by product grid column, and the product. */
   lines: readonly Readonly<{ cells: Readonly<Record<string, string>>; product: ProductChoice }>[];

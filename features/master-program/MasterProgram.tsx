@@ -855,7 +855,9 @@ Discard the changes?`, "Discard Changes", ["Yes", "No"], "No")) !== "Yes") retur
     if (!context) return Math.max(0, ...texts.map((text) => text.length)) * 7;
     const cell = activeScope().querySelector(".mp-grid .mp-cell");
     context.font = `700 ${cell ? getComputedStyle(cell).fontSize : "11px"} ${cell ? getComputedStyle(cell).fontFamily : "sans-serif"}`;
-    return Math.ceil(Math.max(0, ...texts.map((text) => context.measureText(text).width)));
+    // A long list (all products) measures only its longest texts by character count.
+    const widest = texts.reduce((most, text) => Math.max(most, text.length), 0);
+    return Math.ceil(texts.reduce((most, text) => (text.length * 1.6 < widest ? most : Math.max(most, context.measureText(text).width)), 0));
   };
 
   /** A combo cell: an editable column whose setup gives it a list (combo_value L, Q or X). */

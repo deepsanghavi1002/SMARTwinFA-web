@@ -31,7 +31,7 @@ async function treeOf(loader: Parameters<typeof applyTreeLevels>[0], schema: str
   );
   const rows = found.rows as { sub_code: number; sub_name: string | null; para_id: number; parent_id: number | null; level_name: string | null; level_no: number | null }[];
   const levels = (await loader.client.query(
-    `SELECT t.level_no, t.level_name FROM smart_system.tree_level t JOIN ${schema}.addon_fld f ON UPPER(BTRIM(t.field_name)) = UPPER(BTRIM(f.fiel_name)) WHERE f.fiel_key = $1 ORDER BY t.level_no`,
+    `SELECT t.level_no, t.level_name FROM smart_system.tree_level t JOIN ${schema}.addon_fld f ON UPPER(BTRIM(t.field_name)) = UPPER(BTRIM(f.fiel_save)) WHERE f.fiel_key = $1 ORDER BY t.level_no`,
     [rows[0]?.para_id ?? 0],
   )).rows as { level_no: number; level_name: string | null }[];
   // Only when the top level is among those ticked: ticks that start lower down have no place above them to fill.

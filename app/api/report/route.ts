@@ -11,6 +11,7 @@ import { ReportRefusal, planReport } from "@/lib/report/generate";
 import { ACCOUNT_TRANSFER_REPORT, PRODUCT_TRANSFER_REPORT, VOUCHER_RENUMBER_REPORT, planAccountTransfer, planProductTransfer, planVoucherRenumber, runAccountTransfer } from "@/lib/report/accountTransfer";
 import type { AccountTransferPlan } from "@/lib/report/accountTransfer";
 import { runGroupedReport, runReport } from "@/lib/report/reportCombine";
+import { MULTI_REPORT, runMultiFromSelection } from "@/lib/report/multiAccount";
 import { loadReport, againstBookItems, formFilterItems, lostFocusItems, slabFilterItems } from "@/lib/report/setup";
 import { readEntryLog } from "@/lib/report/log";
 import { zoomTarget } from "@/lib/report/zoom";
@@ -26,7 +27,7 @@ import { logError, logWarn } from "@/lib/log";
  * REPORT row of the company's visible menu can be opened, and everything runs read-only.
  */
 
-type Body = Readonly<{ candidates?: unknown; request?: unknown; action: string; session: SessionKey; reportName: string; menuShortName?: string; selection?: ReportSelection; password?: string; ledKey?: number; processKey?: number; masterId?: number; masterCode?: number; masterFirst?: string; masterSmall?: boolean; acCode?: number; name?: string; fields?: string[]; compareYear?: string }>;
+type Body = Readonly<{ tab?: string; candidates?: unknown; request?: unknown; action: string; session: SessionKey; reportName: string; menuShortName?: string; selection?: ReportSelection; password?: string; ledKey?: number; processKey?: number; masterId?: number; masterCode?: number; masterFirst?: string; masterSmall?: boolean; acCode?: number; name?: string; fields?: string[]; compareYear?: string }>;
 
 const NAME = /^[A-Za-z0-9_]{1,64}$/;
 const headers = { "cache-control": "no-store" };
@@ -118,6 +119,10 @@ export async function POST(request: Request) {
           if (body.reportName === PRODUCT_TRANSFER_REPORT) return { transfer: await planProductTransfer(loader, await planReport(loader, body.reportName, cleanSelection(body.selection))) };
           if (body.reportName === VOUCHER_RENUMBER_REPORT) return { transfer: await planVoucherRenumber(loader, await planReport(loader, body.reportName, cleanSelection(body.selection))) };
           return { output: await runReport(loader, body.reportName, cleanSelection(body.selection)) };
+        }
+        case "multi-run": {
+          if (body.reportName !== MULTI_REPORT) throw new Error("Not the multi report");
+          return { output: await runMultiFromSelection(loader, String(body.tab ?? ""), String(body.menuShortName ?? ""), cleanSelection(body.selection)) };
         }
         case "group": return { output: await runGroupedReport(loader, body.reportName, cleanSelection(body.selection), strings(body.fields).slice(0, 10)) };
         case "lostfocus": { const refilled = await lostFocusItems(loader, body.reportName, String(body.selection?.firstCombo ?? "")); return { ...refilled, warnings: loader.warnings }; }

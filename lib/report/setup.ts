@@ -6,6 +6,9 @@ import type { MasterSession } from "../master-program/session";
 import { blankCoalesceAsText } from "../master-program/sql";
 import { desktopDate } from "./formula";
 import { againstBooksOf, registerSlabBook } from "./registerBooks";
+import { ALL_BOOKS, ALL_BOOKS_TEXT } from "./allBooks";
+import { DAYBOOK_REPORT_KEY } from "./dayBook";
+import { REGISTER_REPORT_KEY } from "./register";
 import { literal, setBooksValueInString, setupSelect } from "./sqlText";
 
 export { setBooksValueInString, setupSelect };
@@ -329,6 +332,8 @@ export async function loadReport(loader: Loader, reportName: string, menuShortNa
     if (flag(properties, "first_combo_all") && !(reportKey === 121 && session.licence === 71)) firstCombo.options.unshift({ text: "ALL", value: "-1" });
     // The pricelists' W.E.F Date combos list ALL last (its date is null); here ALL is the first option.
     if (PRICELIST_REPORTS.has(reportKey)) firstCombo.options.sort((a, b) => Number(b.text.trim().toUpperCase() === "ALL") - Number(a.text.trim().toUpperCase() === "ALL"));
+    // Day Book and Register: ALL BOOKS runs every book together (dayBook.ts, register.ts).
+    if (reportKey === DAYBOOK_REPORT_KEY || reportKey === REGISTER_REPORT_KEY) firstCombo.options.push({ text: ALL_BOOKS_TEXT, value: ALL_BOOKS });
     if (reportKey === 42) {
       // The Account tab lists, for EXPENSE, only the accounts of its schedules.
       const schedules = await loader.readTable(`SELECT bs_key FROM ${session.companySchema}.balsheet WHERE left(bs_code, 2) IN ${BUDGET_EXPENSE_SCHEDULES}`) ?? [];
@@ -441,6 +446,11 @@ export async function loadReport(loader: Loader, reportName: string, menuShortNa
     };
   });
 
+  // Product parent / child (item_para PROD_CHILD_PARENT,): the Stock report's Summary may be grouped by parent (lib/report/productFamily.ts; the screen shows it for the Summary format only).
+  if (reportKey === 17 && session.flags.productChildParent) {
+    checkboxes.push({ name: "CHK_PARENT_CHILD", caption: "Parent-Childwise group summary", value: false, enabled: true, visible: true, sysValue: "", tickColVisible: "", tickedForId: "", untickedForId: "", tickedForControl: "", hideAgainstControl: "", hideAgainst: "", hideFor: "" });
+  }
+
   let helpTabs = text(properties, "visible_helptabs_list").split(",").map((tab) => tab.trim()).filter(Boolean);
   if (session.licence !== 14 && reportKey === 51) helpTabs = helpTabs.filter((tab) => tab !== "Tab_Addon");
   // Account / Product Transfer: the Upto help (C1HelpBook) has no tab of its own in the setup, so the Upto could not be chosen; it gets its own tab.
@@ -478,7 +488,7 @@ export async function loadReport(loader: Loader, reportName: string, menuShortNa
     oneGroupRequired: flag(properties, "one_grp_sud_selected"),
     subtotals: flag(properties, "subtotal_req"),
     rights: await reportRights(loader, menuShortName),
-    ported: PORTED_REPORTS.has(reportKey),
+    ported: PORTED_REPORTS.has(reportKey) || reportName === "REPORT_MULTI_ACCOUNTWISE",
     licence: session.licence,
     unsupported,
     lostFocusControl: text(properties, "fc_lostfocus_qry") !== "" && controls.some((control) => (control.type === "C" || control.type === "L") && control.name === text(properties, "lostfocus_qry_control")) ? text(properties, "lostfocus_qry_control") : "",

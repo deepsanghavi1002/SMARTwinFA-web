@@ -17,8 +17,12 @@ const COLUMNS: readonly [string, string, number][] = [
 ];
 const CHAR = 7;
 
-export function AddressPick({ name, rows, current, onChoose, onEscape }: {
+export function AddressPick({ name, rows, current, onChoose, onEscape, heading, top }: {
   name: string;
+  /** The window's heading word (Bill To / Ship To), else SELECT ADDRESS. */
+  heading?: string;
+  /** The window's top (under the address box); 70 when not given. */
+  top?: number;
   rows: readonly Readonly<Record<string, string>>[];
   current: number;
   onChoose: (id: number) => void;
@@ -59,8 +63,8 @@ export function AddressPick({ name, rows, current, onChoose, onEscape }: {
         onChoose={(index) => { if (armed.current) onChoose(Number(rows[index]?.address_id) || 1); }}
         searchKey="address_1"
         onEscape={() => { if (armed.current) onEscape(); }}
-        title={`SELECT ADDRESS · ${name}`}
-        style={{ top: 70, left: 40, right: "auto", bottom: "auto", maxWidth: "calc(100% - 80px)", maxHeight: "none", zIndex: 45, ...(drag.style ?? {}) }}
+        title={heading ? `${heading} · SELECT ADDRESS · ${name}` : `SELECT ADDRESS · ${name}`}
+        style={{ top: top ?? 70, left: 40, right: "auto", bottom: "auto", maxWidth: "calc(100% - 80px)", maxHeight: "none", zIndex: 45, ...(drag.style ?? {}) }}
         dragHandle={drag.handle}
         onResetPosition={drag.reset}
         formatCell={(value) => value}
