@@ -8,6 +8,7 @@ import type { HelpColumn, HelpGrid as HelpGridData } from "../../lib/report/type
 import { FilterButton, FilterPopup, useColumnFilters } from "../grid/ColumnFilter";
 import { filterHolds, kindOfFieldType, sortedDistinct } from "../grid/filter";
 import { FoundText } from "../grid/FoundText";
+import { GridMenu, type GridMenuPlace } from "../grid/GridMenu";
 import { headCurrent } from "../grid/headCursor";
 import { findKindOfType, useTypeFind } from "../grid/typeFind";
 import { selectionTotals } from "../grid/totals";
@@ -22,6 +23,11 @@ import { messageBox } from "../ui/MessageBox";
  * tick), F6 inverts them, and typing finds the next row whose text in the current column starts
  * with what was typed (C1help_Keypress_Search), marked as the master grid marks it.
  *
+ * The Tick heading's ▾ (or a right-click on it) shows all rows, the ticked ones only or the unticked
+ * ones only (F8 goes round the three), and reverses the selection (F6). The view only hides rows: every
+ * ticked row is still taken by the report. It is taken at the moment it is chosen, so a row does not
+ * jump away as it is ticked or unticked.
+ *
  * As every grid of the web version (features/grid): a heading click sorts, ▾ filters, the heading's
  * right edge sets the width, and Shift+click / Shift+↑↓ on a number column totals the selected rows.
  * The search box above narrows the rows to those whose main column (the first after Tick)
@@ -29,7 +35,9 @@ import { messageBox } from "../ui/MessageBox";
  */
 
 const ROW = 22;
-const TICK_WIDTH = 42;
+const TICK_WIDTH = 52;
+type TickView = "all" | "ticked" | "unticked";
+const VIEW_NAME: Record<TickView, string> = { all: "All rows", ticked: "Ticked only", unticked: "Unticked only" };
 
 type Row = Readonly<Record<string, string>>;
 
@@ -151,8 +159,14 @@ export function HelpGrid({ help, enabled, ticked, rowKey, filter, rowDisabled, o
     const value = row[key] ?? "";
     return !column || filterHolds(kindOf(column), columnFilter, value.replace(/,/g, ""), shown(column, value));
   });
+  /** The tick view, with the keys that were ticked when it was chosen. */
+  const [view, setView] = useState<{ mode: TickView; keys: ReadonlySet<string> }>({ mode: "all", keys: new Set() });
+  const [menu, setMenu] = useState<GridMenuPlace | null>(null);
+  // Leaving the tab, or another list of rows (the report opened again), goes back to all rows.
+  const [viewOf, setViewOf] = useState(help.rows);
+  if (viewOf !== help.rows || (hidden && view.mode !== "all")) { setViewOf(help.rows); setView({ mode: "all", keys: new Set() }); setMenu(null); }
   const rows = useMemo(() => {
-    let list = baseRows.filter((row) => passes(row));
+    let list = baseRows.filter((row) => passes(row) && (view.mode === "all" || view.keys.has(rowKey(row)) === (view.mode === "ticked")));
     if (sort) {
       const column = shownColumns.find((candidate) => candidate.key === sort.key);
       const kind = column ? kindOfFieldType(column.type) : "text";
@@ -166,7 +180,7 @@ export function HelpGrid({ help, enabled, ticked, rowKey, filter, rowDisabled, o
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- passes reads filters, the search and shownColumns
-  }, [baseRows, filters, sort, shownColumns, needle, mainKey]);
+  }, [baseRows, filters, sort, shownColumns, needle, mainKey, view]);
   const [openList, setOpenList] = useState<{ key: string; values: string[] } | null>(null);
   const valuesOf = (column: HelpColumn) => sortedDistinct(baseRows.filter((row) => passes(row, column.key)).map((row) => shown(column, row[column.key] ?? "")));
 
@@ -234,9 +248,31 @@ export function HelpGrid({ help, enabled, ticked, rowKey, filter, rowDisabled, o
     else tickRange(index, index, on);
   };
 
+  const showView = (mode: TickView) => {
+    setView({ mode, keys: new Set(ticked) });
+    setCursor(0); setSelectionEnd(null); setTyped("");
+    if (box.current) box.current.scrollTop = 0;
+    setScrollTop(0);
+    box.current?.focus();
+  };
+  const nextView = () => showView(view.mode === "all" ? "ticked" : view.mode === "ticked" ? "unticked" : "all");
+  /** Reverse selection (F6): the rows shown, ticked become unticked and unticked ticked. */
+  const reverse = async () => {
+    if (noBulk || rows.length === 0) return;
+    if (!enabled) { await messageBox.alert("Invert Selection Failed..\nPlease Check / Select Appropriate Group Field", "Operation Failed!"); return; }
+    const next = new Set(ticked);
+    for (const row of rows) {
+      if (!canTick(row)) continue;
+      const key = rowKey(row);
+      if (ticked.has(key)) next.delete(key); else next.add(key);
+    }
+    onTicks(next);
+  };
+
   const keys = async (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Tab" && onTabOut) { event.preventDefault(); onTabOut(event.shiftKey); return; }
     if (event.ctrlKey && event.key.toLowerCase() === "f") { event.preventDefault(); findInput.current?.focus(); return; }
+    if (event.key === "F8") { event.preventDefault(); nextView(); return; }
     if (rows.length === 0) return;
     const page = Math.max(1, Math.floor(height / ROW) - 2);
     const end = selectionEnd ?? at;
@@ -261,18 +297,17 @@ export function HelpGrid({ help, enabled, ticked, rowKey, filter, rowDisabled, o
         setTyped("");
         return;
       }
-      case "F4":
-      case "F6": {
+      case "F6": event.preventDefault(); await reverse(); return;
+      case "F4": {
         event.preventDefault();
         if (noBulk) return;
-        if (!enabled) { await messageBox.alert(event.key === "F4" ? "Select All Failed..\nPlease Check / Select Appropriate Group Field" : "Invert Selection Failed..\nPlease Check / Select Appropriate Group Field", "Operation Failed!"); return; }
+        if (!enabled) { await messageBox.alert("Select All Failed..\nPlease Check / Select Appropriate Group Field", "Operation Failed!"); return; }
         const next = new Set(ticked);
         const firstTicked = ticked.has(rowKey(rows[0]));
         for (const row of rows) {
           if (!canTick(row)) continue;
           const key = rowKey(row);
-          const on = event.key === "F4" ? !firstTicked : !ticked.has(key);
-          if (on) next.add(key); else next.delete(key);
+          if (!firstTicked) next.add(key); else next.delete(key);
         }
         onTicks(next);
         return;
@@ -338,7 +373,7 @@ export function HelpGrid({ help, enabled, ticked, rowKey, filter, rowDisabled, o
     if (!onStatus) return;
     if (baseRows.length === 0) onStatus("", `No records found for : ${name}`, true);
     else if (!enabled) onStatus("", `Tick ${name} in Groups to begin selection`, true);
-    else onStatus(`F6 : Invert Selection / F4 : ${ticked.has(rowKey(baseRows[0])) ? "Deselect All" : "Select All"} / Shift+Click : Tick Range / Ctrl+F : Search`, `Selected ${name} will only be taken`, false);
+    else onStatus(`F6 : Invert Selection / F4 : ${ticked.has(rowKey(baseRows[0])) ? "Deselect All" : "Select All"} / F8 : Ticked / Unticked / All / Shift+Click : Tick Range / Ctrl+F : Search`, `Selected ${name} will only be taken`, false);
   };
   const caption = (column: HelpColumn) => (column.key === mainKey ? column.caption.replace(/_/g, " ").toUpperCase() : properCaption(column.caption));
   const mainCaption = shownColumns[0] ? caption(shownColumns[0]) : "";
@@ -382,8 +417,10 @@ export function HelpGrid({ help, enabled, ticked, rowKey, filter, rowDisabled, o
                 onTicks(next);
               }}
               title="Click to toggle Select All / Deselect All (F4)"
+              onContextMenu={(event) => { event.preventDefault(); setMenu({ x: event.clientX - 4, y: event.clientY - 4 }); }}
             >
               <span className="mp-head-label">Tick</span>
+              <button type="button" tabIndex={-1} className={`mp-filter-button ${view.mode === "all" ? "" : "rp-view-on"}`} aria-label="Tick view" title="Ticked / unticked rows, reverse selection" onClick={(event) => { event.stopPropagation(); setMenu({ x: event.clientX - 4, y: event.clientY - 4 }); }}>▾</button>
             </div>
             {columns.map((column, index) => (
               <div key={column.key} className={`mp-cell ${index < frozenCount ? "mp-frozen" : ""} ${filters[column.key] ? "mp-filtered" : ""} ${index === atCol ? "rp-head-on" : ""} ${headCurrent(index === atCol)}`} style={{ width: layout.widthOf(column), textAlign: cellAlign(column), ...frozenStyle(index) }} title={`${caption(column)} · click to sort · ▾ to filter`}>
@@ -445,11 +482,18 @@ export function HelpGrid({ help, enabled, ticked, rowKey, filter, rowDisabled, o
       </div>
       <div className="rp-help-bar">
         {typed && <span className="rp-help-search">Find in {columns[atCol] ? caption(columns[atCol]) : ""}: {typed}</span>}
+        {view.mode !== "all" && <button type="button" tabIndex={-1} className="rp-link" title="Show all rows" onClick={() => showView("all")}><b>{VIEW_NAME[view.mode]}</b> · Show all</button>}
         <span>{tickCount} of {baseRows.length} ticked{filtered || needle || rows.length !== baseRows.length ? ` · ${rows.length} shown` : ""}</span>
         {(filtered || needle) && <button type="button" tabIndex={-1} className="rp-link" onClick={() => { columnFilters.clearAll(); setFind(""); }}>Clear filters</button>}
         {totals && <span className="mp-sel-totals" title={`Selected rows of ${totalColumn ? caption(totalColumn) : ""}`}>{totals}</span>}
         {!enabled && <span className="rp-help-keys">{disabledText ?? "Tick the group to select from this list"}</span>}
       </div>
+      {menu && !hidden && <GridMenu at={menu} onClose={() => setMenu(null)} items={[
+        { label: `${view.mode === "all" ? "● " : ""}All rows`, onClick: () => showView("all") },
+        { label: `${view.mode === "ticked" ? "● " : ""}Ticked only`, onClick: () => showView("ticked") },
+        { label: `${view.mode === "unticked" ? "● " : ""}Unticked only`, onClick: () => showView("unticked") },
+        ...(noBulk ? [] : [{ label: "Reverse selection (F6)", onClick: () => void reverse(), disabled: !enabled || rows.length === 0 }]),
+      ]} />}
     </div>
   );
 }

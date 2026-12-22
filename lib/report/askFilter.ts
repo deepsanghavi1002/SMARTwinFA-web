@@ -251,6 +251,8 @@ export type AskContext = Readonly<{
    * figure the line shows (its Debit, its Credit) is made on the line, not on the hidden entries.
    */
   closedLines?: ReadonlySet<number>;
+  /** The multi reports' reserved word: 'account' (or 'product') means the party (or product) wherever the report shows it. */
+  reserved?: "account" | "product";
 }>;
 
 const headingText = (row: OutputRow) => (Object.values(row.values).map((value) => value.trim()).find((value) => value !== "") ?? "").replace(/^[*\s]+/, "");
@@ -913,8 +915,82 @@ function hideByClauses(output: ReportOutput, clauses: readonly Clause[], context
   return { hide, kept, total, unit: leaf < 0 ? "rows" : "ledgers", text: canon.map((make) => make()).join(", ") };
 }
 
+/** Where a report shows the party or product: the heading rows of its blocks, else these columns. */
+const RESERVED = {
+  account: { heading: "AC", columns: ["name"] },
+  product: { heading: "PRODUCT", columns: ["prod_short", "prod_desc", "product_code", "description", "item"] },
+} as const;
+
+/**
+ * 'account' / 'product' conditions: in a report with a heading for each one (Ledger, Stock Ledger) the heading is tested and its whole block
+ * stays or goes; otherwise each entry's name columns are tested (a narration line follows its entry) and a subtotal with no entry left goes too.
+ */
+function hideByName(output: ReportOutput, clauses: readonly Extract<Clause, { kind: "column" }>[], reserved: "account" | "product", context: AskContext): AskResult {
+  const place = RESERVED[reserved];
+  const tests: ((text: string) => boolean)[] = [];
+  for (const clause of clauses) {
+    const test = textTest(clause.cond);
+    if (typeof test === "string") return { problem: `'${clause.column}': ${test}` };
+    tests.push(test);
+  }
+  const text = clauses.map((clause) => `'${reserved}' ${describeCondition(clause.cond, "text")}`).join(", ");
+  const hide = new Set<number>();
+  let kept = 0;
+  let total = 0;
+  if (output.rows.some((row) => row.kind === "data" && row.rowType === place.heading)) {
+    const leaf = output.rows.reduce((deepest, row) => (row.kind === "subtotal" && row.level > deepest ? row.level : deepest), -1);
+    let keep = true;
+    output.rows.forEach((row, index) => {
+      if (row.kind === "data" && row.rowType === place.heading) {
+        // A block's heading may run over several lines (the ageing's mobile number under the name): they are read as one, at the first.
+        const isName = (at: number) => output.rows[at]?.kind === "data" && output.rows[at].rowType === place.heading;
+        if (isName(index - 1)) { if (!keep) hide.add(index); return; }
+        let name = headingText(row);
+        for (let at = index + 1; isName(at); at += 1) name += ` ${headingText(output.rows[at])}`;
+        keep = tests.every((test) => test(name));
+        total += 1;
+        if (keep) kept += 1;
+      } else if (row.kind === "total" || (row.kind === "subtotal" && row.level !== leaf) || (row.kind === "data" && row.rowType !== "GAP" && context.isHeading(row))) return;
+      if (!keep) hide.add(index);
+    });
+    return { hide, kept, total, unit: "ledgers", text };
+  }
+  const keys = output.columns.map((column) => column.key).filter((key) => (place.columns as readonly string[]).includes(key.toLowerCase()));
+  if (keys.length === 0) return { problem: `This report does not show the ${reserved}` };
+  let last = true;
+  output.rows.forEach((row, index) => {
+    if (row.kind !== "data" || context.isHeading(row) || row.rowType === "FT" || row.rowType === "COUNT" || row.rowType === "GAP") return;
+    const names = keys.map((key) => (row.values[key] ?? "").trim()).filter((name) => name !== "");
+    const narration = /narration/i.test(row.rowType) || names.length === 0;
+    const fit: boolean = narration ? last : tests.every((test) => names.some(test));
+    if (!narration) { last = fit; total += 1; if (fit) kept += 1; }
+    if (!fit) hide.add(index);
+  });
+  output.rows.forEach((row, index) => {
+    if (row.kind !== "subtotal") return;
+    const entries: number[] = [];
+    for (let at = context.groupStart.get(index) ?? index; at < index; at += 1) if (output.rows[at].kind === "data" && !context.isHeading(output.rows[at]) && output.rows[at].rowType !== "GAP") entries.push(at);
+    if (entries.length > 0 && entries.every((at) => hide.has(at))) hide.add(index);
+  });
+  return { hide, kept, total, unit: "rows", text };
+}
+
 /** The rows to take off the report for a plan: in plain words (see parseAsk) or in the structured form (see above). */
 export function askHideRows(output: ReportOutput, plan: AskPlan, context: AskContext): AskResult {
+  const reserved = context.reserved;
+  if (plan.kind === "structured" && reserved) {
+    const named: Extract<Clause, { kind: "column" }>[] = [];
+    const others: Clause[] = [];
+    for (const clause of plan.clauses) { if (clause.kind === "column" && norm(clause.column) === reserved) named.push(clause); else others.push(clause); }
+    if (named.length > 0) {
+      const byName = hideByName(output, named, reserved, context);
+      if ("problem" in byName || others.length === 0) return byName;
+      const rest = hideByClauses(output, others, context);
+      if ("problem" in rest) return rest;
+      for (const index of byName.hide) rest.hide.add(index);
+      return { ...rest, text: `${byName.text}, ${rest.text}` };
+    }
+  }
   if (plan.kind === "structured") return hideByClauses(output, plan.clauses, context);
   const result = hideByQuery(output, plan.query, context);
   return "problem" in result ? result : { ...result, text: plan.summary };

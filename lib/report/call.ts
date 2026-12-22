@@ -4,6 +4,8 @@
  * PostgreSQL (the desktop's are SQL Server's); everything else is as the C# fills it.
  */
 export type ReportCall = {
+  /** Productwise multi, Functional tab (ReportSelection.productKeys). */
+  productKeys?: readonly number[];
   reportKey: number;
   /** @var_formatting: the format item's formating_sp_id (MONTHLY, DAILY ...); "" for the standard report. */
   formating: string;

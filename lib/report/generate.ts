@@ -227,7 +227,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
     const productGroup = groupItems.find((item) => Number(item.value) < 0 && text(controlValRow(item.controlValKey), "visible_controls_lst") === "C1HelpProduct");
     if (productGroup) tickedGroups.push(productGroup);
   }
-  if (flag(properties, "one_grp_sud_selected") && tickedGroups.length === 0) throw new ReportRefusal("Minimum one group should be selected,\nTo generate this report");
+  if (flag(properties, "one_grp_sud_selected") && tickedGroups.length === 0 && !selection.productKeys) throw new ReportRefusal("Minimum one group should be selected,\nTo generate this report");
   const compulsory = field(properties, "compulsory_group_index");
   if (compulsory !== null && compulsory !== undefined && toText(compulsory) !== "") {
     const needed = groupItems[toInt(compulsory)];
@@ -855,6 +855,7 @@ export async function planReport(loader: Loader, reportName: string, selection: 
   if (reportKey === 6 && formatted && call.formating !== "MONTHLY" && !grouping.includes("SMART_NAME")) grouping.push("SMART_NAME");
   if (text(properties, "report_style").toUpperCase() === "ACCOUNT") for (const column of grouping) removeHidden(hidden, column);
 
+  if (selection.productKeys) call.productKeys = selection.productKeys;
   return {
     call, properties, outputColumns, fixColumns, grouping, subtotalColumns, hidden, tickedGroups,
     filterRow, sortingRow, formatingRow, negativesOnly, carryForward, printFormat, frozen,

@@ -193,8 +193,16 @@ Party parameter `GST_SHIP_TO,` in `<company>.setup.party_para` switches it on (a
 2. `db/migrations/0001` ... `0006` (web schemas; on this server all six are applied: the `smart_web` tables of 0003-0006 exist).
 3. `db/company/addon-tree.sql`, then `db/company/addon-priority.sql`, then `db/company/print-description.sql` (and `PRN_DESC,` in prn_para where wanted), then `db/company/ship-to.sql` (and `GST_SHIP_TO,` in party_para where wanted).
 4. `scripts/payroll-setup.mts` for each company, then `--activate` if payroll is wanted.
-5. Redo the live `smart_setup` edits: budget (program_body 475), target (program 45, queries 125 / 231, report 152 rows), parent / child (program_body 1103, query 235), similar product (entry 51 captions, menu, grid widths); `db/setup/multi-report-widths-options.sql` (Ageing / Clearance / Multi Reports widths and report options).
+5. Redo the live `smart_setup` edits: budget (program_body 475), target (program 45, queries 125 / 231, report 152 rows), parent / child (program_body 1103, query 235), similar product (entry 51 captions, menu, grid widths); `db/setup/multi-report-widths-options.sql` (Ageing / Clearance / Multi Reports widths and report options), then `db/setup/multi-report-functional-tab.sql` (Functional tab) and `db/setup/multi-report-product-options.sql` (Productwise report options).
 6. Set parameters: `item_para` `PROD_CHILD_PARENT,`; addon `fiel_err` tags (`TREE,` `CHANGE_SAVE,` `SALE_TRG,` `RECP_TRG,` `PROD_TRG,`); `menu_para` `PAYROLL,`.
 7. Keep keys in mind: `smart_setup` keys differ per server if rows were added in a different order, so look rows up by name (`field_unique_name`, `query_prog_id`, `actionmenu`), not by the numbers quoted here.
 
 Future idea: move the live `smart_setup` edits (budget, target, parent / child, similar product) into a `db/setup/*.sql` script like `addon-tree.sql`, so they travel with git.
+
+## Multi reports (2026-12)
+
+Run once on each server, in this order: `db/setup/accountwise-multi-menu.sql`, `accountwise-multi-report.sql`, `daybook-column-widths.sql`, `register-all-books.sql`, `productwise-multi.sql` (Productwise Multi Reports, INVENTORY menu; applied here 2026-12-22).
+
+## Party Growth Reports (2026-12-22)
+
+- `db/setup/party-growth.sql` — menu under ANALYSIS REP. and its selection screen. Run after `accountwise-multi-report.sql`.

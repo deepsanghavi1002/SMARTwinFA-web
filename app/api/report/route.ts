@@ -11,7 +11,7 @@ import { ReportRefusal, planReport } from "@/lib/report/generate";
 import { ACCOUNT_TRANSFER_REPORT, PRODUCT_TRANSFER_REPORT, VOUCHER_RENUMBER_REPORT, planAccountTransfer, planProductTransfer, planVoucherRenumber, runAccountTransfer } from "@/lib/report/accountTransfer";
 import type { AccountTransferPlan } from "@/lib/report/accountTransfer";
 import { runGroupedReport, runReport } from "@/lib/report/reportCombine";
-import { MULTI_REPORT, runMultiFromSelection } from "@/lib/report/multiAccount";
+import { isMultiReport, runMultiFromSelection } from "@/lib/report/multiAccount";
 import { loadReport, againstBookItems, formFilterItems, lostFocusItems, slabFilterItems } from "@/lib/report/setup";
 import { readEntryLog } from "@/lib/report/log";
 import { zoomTarget } from "@/lib/report/zoom";
@@ -121,8 +121,8 @@ export async function POST(request: Request) {
           return { output: await runReport(loader, body.reportName, cleanSelection(body.selection)) };
         }
         case "multi-run": {
-          if (body.reportName !== MULTI_REPORT) throw new Error("Not the multi report");
-          return { output: await runMultiFromSelection(loader, String(body.tab ?? ""), String(body.menuShortName ?? ""), cleanSelection(body.selection)) };
+          if (!isMultiReport(String(body.reportName))) throw new Error("Not the multi report");
+          return { output: await runMultiFromSelection(loader, String(body.reportName), String(body.tab ?? ""), String(body.menuShortName ?? ""), cleanSelection(body.selection)) };
         }
         case "group": return { output: await runGroupedReport(loader, body.reportName, cleanSelection(body.selection), strings(body.fields).slice(0, 10)) };
         case "lostfocus": { const refilled = await lostFocusItems(loader, body.reportName, String(body.selection?.firstCombo ?? "")); return { ...refilled, warnings: loader.warnings }; }

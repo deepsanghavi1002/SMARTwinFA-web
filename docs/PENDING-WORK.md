@@ -532,3 +532,17 @@ rishabh_plastic27_old on 2026-11-24 (versions 1 to 5).
 - Year / company transfer does not carry addon_sub.parent_id and level_id (parent_id needs remapping).
 - Party / product value pickers do not show the tree path. In reports a ticked tree value now covers all under it (not the Target report, 152), and subtotals run by level (lib/report/treeLevels.ts). Formats that never group by Area (Ledger Month, Ageing Summary) show none; Create Group does not add the levels.
 - All values of an addon ticked: rows with none show last as "(No <addon>)". Tally checked on Ledger, Trial Balance, Ageing, Outstanding Clearance, Daybook; product / stock / register reports and product and entry addons not checked.
+
+## Productwise Multi Reports (2026-12-22)
+- [ ] Not opened in the browser: Product Summary, Stock Movement, Clearance, Monthly Closing, Fast / Slow tabs and addon selections (checked by script).
+- [ ] Suggested, not built: product summary strip, parties tab, pending orders tab, valuation-rate choice, fast / slow limits in setup.
+- [ ] Clearance ageing days show negative for sales dated before the purchase (as the stand-alone report gives them).
+
+## Party Growth Reports (2026-12-22)
+
+- [ ] Cost: made items have no purchase rate; opening rate is used and about 61% of sales get a cost. Needs a real production cost rate.
+- [ ] Interest (12%), scorecard weights (value 25, profit 40, payment 35), lost after 60 days and growth band 20% are fixed in `lib/report/partyGrowth.ts`; move to setup if wanted.
+- [ ] Freight and commission borne by us are not deducted from profit.
+- [ ] Growth and trend stay blank until a previous year's invoices are in the schema.
+- [ ] Zoom (Enter) from a party line not tried.
+- [ ] Menu right `A_PARTYGROWTH` for users other than admin.

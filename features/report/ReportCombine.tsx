@@ -8,6 +8,8 @@ import { parseDesktopDate } from "../../lib/master-program/legacy";
 import { accountHelpBooks } from "../../lib/report/registerBooks";
 import type { ControlItem, HelpGrid as HelpGridData, ReportDefinition, ReportOutput, ReportSelection } from "../../lib/report/types";
 import { emailCall, reportCall, viewsCall } from "./api";
+import { COPY_SKIPPED_GRIDS, pasteTicks } from "../../lib/report/tickCopy";
+import type { CopiedTicks } from "../../lib/report/tickCopy";
 import { SavedViews } from "./SavedViews";
 import { EMAIL_REPORT_KEYS } from "../../lib/report-mail/rules";
 import type { SavedView } from "./SavedViews";
@@ -173,10 +175,12 @@ export function ReportCombine({ reportName, menuShortName, title, onClose, zoomA
   const [focusHelp, setFocusHelp] = useState(0);
   const [output, setOutput] = useState<ReportOutput | null>(null);
   /** Accountwise Multi Reports: the Filter list ticks the reports wanted, each is a tab of the output, made when it is first opened. */
-  const isMulti = reportName === "REPORT_MULTI_ACCOUNTWISE";
+  const isMulti = reportName === "REPORT_MULTI_ACCOUNTWISE" || reportName === "REPORT_MULTI_PRODUCTWISE" || reportName === "REPORT_MULTI_PARTYGROWTH";
   const [multiWanted, setMultiWanted] = useState<string[] | null>(null);
   const [multiTabs, setMultiTabs] = useState<Record<string, { output?: ReportOutput; error?: string; busy?: boolean }>>({});
   const [multiActive, setMultiActive] = useState("");
+  // The ask bar across the tabs: a tab keeps the sentence it has; one with an empty bar takes the last one run when it is opened.
+  const [multiAsk, setMultiAsk] = useState<{ latest: string; tabs: Record<string, string> }>({ latest: "", tabs: {} });
   const multiSelectionRef = useRef<ReportSelection | null>(null);
   /** Each generation starts the output grid afresh (cursor, tree, borders). */
   const [outputRun, setOutputRun] = useState(0);
@@ -382,6 +386,46 @@ export function ReportCombine({ reportName, menuShortName, title, onClose, zoomA
     checks,
   });
 
+  // Copy / Paste selection (web only): the ticked accounts, products and addons, kept in this browser for the company, for the next report.
+  const copiedKey = `smartwinfa:copied-ticks:${selection?.companyId ?? ""}`;
+  const rowKeyOf = (help: HelpGridData) => (help.grid === "C1HelpAddon" ? addonKey : (row: Readonly<Record<string, string>>) => row[help.keyColumn] ?? "");
+  const copyTicks = () => {
+    if (!def) return;
+    const scope = accountScopeOf(def, first);
+    const lists = def.helps.filter((help) => !COPY_SKIPPED_GRIDS.has(help.grid))
+      // A register ticks every account until the operator changes it: that is no choice to copy.
+      .filter((help) => !(scope?.defaultTicked && scope.help.grid === help.grid && firstEdited !== first))
+      .map((help) => ({ grid: help.grid, keys: [...ticksOf(help.grid)], groups: groupOfGrid(help.grid).map((item) => ({ text: item.text, value: item.value })) }))
+      .filter((list) => list.keys.length > 0);
+    if (lists.length === 0) { say("Tick the accounts, products or addons first, then Copy", "", true); return; }
+    const copied: CopiedTicks = { from: title, lists };
+    try { window.localStorage.setItem(copiedKey, JSON.stringify(copied)); } catch { say("The browser did not keep the selection", "", true); return; }
+    const total = lists.reduce((sum, list) => sum + list.keys.length, 0);
+    say(`${total} ticked ${total === 1 ? "name" : "names"} copied. Open another report and press Paste.`);
+  };
+  const pasteCopied = () => {
+    if (!def) return;
+    let copied: CopiedTicks | null = null;
+    try { copied = JSON.parse(window.localStorage.getItem(copiedKey) ?? "null") as CopiedTicks | null; } catch { copied = null; }
+    if (!copied?.lists?.length) { say("Nothing is copied yet: tick names in a report and press Copy", "", true); return; }
+    const scope = accountScopeOf(def, first);
+    const items = groupControl?.items ?? [];
+    const result = pasteTicks(copied,
+      def.helps.map((help) => ({ grid: help.grid, offered: (scope?.help.grid === help.grid ? help.rows.filter(scope.keep) : help.rows).map(rowKeyOf(help)) })),
+      items.map((item) => ({ key: itemKey(item), text: item.text, value: item.value, showControls: item.showControls })),
+      groups, isMulti);
+    if (result.ticked === 0) { say(`This report does not offer the names copied from ${copied.from}`, "", true); return; }
+    const pasted = Object.entries(result.ticks);
+    setGroups([...result.groups]);
+    setTicks((current) => ({ ...(isMulti ? Object.fromEntries(Object.keys(current).map((grid) => [grid, new Set<string>()])) : current), ...Object.fromEntries(pasted.map(([grid, keys]) => [grid, new Set(keys)])) }));
+    if (scope && result.ticks[scope.help.grid]) setFirstEdited(first);
+    const addonGroup = items.find((item) => item.showControls === "C1HelpAddon" && result.groups.includes(itemKey(item)) && Number(item.value) > 0);
+    if (result.ticks.C1HelpAddon && addonGroup) setAddonField(addonGroup.value);
+    setHelpTab(pasted[0][0]);
+    const names = (count: number) => `${count} ${count === 1 ? "name" : "names"}`;
+    say(`${names(result.ticked)} ticked, as copied from ${copied.from}${result.missing > 0 ? `; ${names(result.missing)} not offered here` : ""}`);
+  };
+
   // Saved views (web only).
   const listViews = useCallback(async () => (await viewsCall<{ views: SavedView[] }>(selection!, reportName, menuShortName, "list")).views, [selection, reportName, menuShortName]);
   const saveView = async (name: string) => { await viewsCall(selection!, reportName, menuShortName, "save", { name, payload: { selection: selectionNow(), groupBy: groupByNow.current } }); };
@@ -440,6 +484,7 @@ export function ReportCombine({ reportName, menuShortName, title, onClose, zoomA
       multiSelectionRef.current = selectionNow();
       setGeneratedPeriod({ from, upto });
       setMultiTabs({});
+      setMultiAsk({ latest: "", tabs: {} });
       setMultiActive(wanted[0]);
       void multiRun(wanted[0]);
       setTab("output");
@@ -955,6 +1000,10 @@ This cannot be undone. Are you sure you want to continue?`, "Auto Billing Genera
             {def.dates.uptoVisible && <div className="rp-date" onFocus={() => say("Report is generated upto this date", "Alt+↓ : Calendar")}><span>{def.dates.uptoLabel}</span><DateField ariaLabel={def.dates.uptoLabel} value={upto} tools={tools} onChange={setUpto} required /></div>}
             {!def.ported && <span className="rp-warning">Output of this report is not ported yet.</span>}
             <span className="rp-spacer" />
+            {!isTransfer(def.key) && def.helps.length > 0 && <>
+              <button type="button" className="mp-btn mp-btn-plain" onClick={copyTicks} title="Copy the ticked accounts, products and addons, to tick them in another report">Copy</button>
+              <button type="button" className="mp-btn mp-btn-plain" onClick={pasteCopied} title="Tick the accounts, products and addons last copied">Paste</button>
+            </>}
             {!isTransfer(def.key) && <button type="button" data-hotkey="v" aria-keyshortcuts="Alt+V" className={`mp-btn mp-btn-plain ${viewsOpen ? "rp-btn-on" : ""}`} onClick={() => setViewsOpen((open) => !open)} title="Save this selection under a name, or apply a saved one"><Icon name="views" /><HotkeyLabel text="Views" hotkey="v" /></button>}
             <button type="button" data-hotkey="k" aria-keyshortcuts="Alt+K" className="mp-btn mp-btn-green rp-ok" onClick={() => void generate()} disabled={Boolean(busy)}><Icon name="ok" /><HotkeyLabel text="OK" hotkey="k" /></button>
             <button type="button" data-hotkey="q" aria-keyshortcuts="Alt+Q" className="mp-btn mp-btn-red rp-quit" onClick={() => void leave()}><Icon name="close" /><HotkeyLabel text="Quit" hotkey="q" /></button>
@@ -968,7 +1017,7 @@ This cannot be undone. Are you sure you want to continue?`, "Auto Billing Genera
         <div className="mar-result">
           <div className="mar-tabs" role="tablist">
             {multiItems().filter((item) => multiWantedKeys().includes(itemKey(item))).map((item) => (
-              <button key={itemKey(item)} type="button" role="tab" aria-selected={multiActive === itemKey(item)} className={multiActive === itemKey(item) ? "mar-tab mar-tab-on" : "mar-tab"} onClick={() => { setMultiActive(itemKey(item)); if (!multiTabs[itemKey(item)]) void multiRun(itemKey(item)); }}>{item.text}</button>
+              <button key={itemKey(item)} type="button" role="tab" aria-selected={multiActive === itemKey(item)} className={multiActive === itemKey(item) ? "mar-tab mar-tab-on" : "mar-tab"} onClick={() => { setMultiActive(itemKey(item)); setMultiAsk((now) => (now.tabs[itemKey(item)] ? now : { ...now, tabs: { ...now.tabs, [itemKey(item)]: now.latest } })); if (!multiTabs[itemKey(item)]) void multiRun(itemKey(item)); }}>{item.text}</button>
             ))}
           </div>
           <div className="mar-grid">
@@ -983,6 +1032,9 @@ This cannot be undone. Are you sure you want to continue?`, "Auto Billing Genera
                 userName={selection?.loginName ?? ""}
                 rights={def.rights}
                 busy={Boolean(busy)}
+                askReserved={reportName === "REPORT_MULTI_PRODUCTWISE" ? "product" : "account"}
+                initialAsk={multiAsk.tabs[multiActive] ?? ""}
+                onAsk={(text) => setMultiAsk((now) => ({ latest: text, tabs: { ...now.tabs, [multiActive]: text } }))}
                 onRefresh={() => void multiRun(multiActive)}
                 onQuit={() => void leave()}
                 loadLog={loadLog}

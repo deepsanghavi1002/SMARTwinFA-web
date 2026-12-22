@@ -159,6 +159,8 @@ export type ReportSelection = Readonly<{
   checks: Readonly<Record<string, boolean>>;
   /** Run for the Accountwise Multi Reports: the report adds its multi-report changes (the Ledger's BOOKS column). */
   multi?: boolean;
+  /** Productwise Multi Reports, Functional tab: the ticked products (empty: those of the ticked addon groups), listed with their status and last sale invoice. */
+  productKeys?: readonly number[];
   /** Multi Reports, a Book selection: the all-books Register / Day Book run only the books of these types (book_properties keys). Set by the server, never read from a request. */
   bookTypes?: readonly number[];
 }>;

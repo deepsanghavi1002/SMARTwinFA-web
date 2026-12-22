@@ -8882,7 +8882,15 @@ export async function nonFunction(loader: Loader, plan: ReportPlan): Promise<Res
     const functioned = `select product.prod_key from ${db}product_master product left join ${db}addon_data adata on adata.prod_id=product.prod_key`
       + `${and(`product.prod_key in (select prodled.prod_id from ${db}prod_ledger prodled where prodled.year_id=${year} and prodled.il_date >= ${from} and prodled.il_date <= ${upto} and prodled.il_pos='A') and product.prod_pos<>'D'`)}`;
     const goods = `from ${db}product_master product left join ${db}prod_balance prodbal on prodbal.prod_id=product.prod_key left join ${db}addon_data adata on adata.prod_id=product.prod_key`;
-    if (format === "OPENING") {
+    if (call.productKeys) {
+      // Productwise Multi Reports: every chosen product, functional or not, with its last sale invoice up to Upto.
+      const closing = call.licence === 2 ? "prodbal.clsg_qty3" : "prodbal.clsg_pcs";
+      const keys = call.productKeys.map((key) => Math.trunc(key)).filter((key) => key > 0);
+      const lastSale = `left join lateral (select pl.il_date,pl.full_docno from ${db}prod_ledger pl join ${db}book_properties bp on bp.book_key=pl.book where pl.prod_id=product.prod_key and pl.il_pos='A' and btrim(bp.stkm_short)='SALE' and pl.il_date <= ${upto} order by pl.il_date desc,pl.il_key desc limit 1) sale on true`;
+      sql = `select product.prod_desc as "prod_desc",case when product.prod_key in (${functioned}) then 'Functional' else 'Non Functional' end as "STATUS",`
+        + `to_char(sale.il_date,'DD-Mon-YYYY') as "LAST SALE DATE",sale.full_docno as "LAST SALE NO",(${upto}::date - sale.il_date::date)::text as "DAYS SINCE SALE",${closing}::numeric as "CLS_BAL"${headings} ${goods} ${lastSale}`
+        + `${and(`product.prod_pos<>'D' and prodbal.prec_flag='RP'${keys.length > 0 ? ` and product.prod_key in (${keys.join(",")})` : ""}`)}`;
+    } else if (format === "OPENING") {
       sql = `select product.prod_desc as "prod_desc",prodbal.open_pcs::numeric as "OPENING"${headings} ${goods}`
         + `${and(`product.prod_pos<>'D' and prodbal.year_id=${year} and prodbal.prec_flag='RP' and prodbal.open_pcs::numeric<>0 and product.prod_key not in (${functioned})`)}`;
     } else {

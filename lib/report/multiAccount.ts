@@ -1,9 +1,13 @@
 import type { Loader } from "../master-program/load";
 import { loadReport } from "./setup";
 import { runReport } from "./reportCombine";
+import { functionalAccounts } from "./multiFunctional";
+import type { AddonColumn } from "./multiFunctional";
 import { ALL_BOOKS } from "./allBooks";
 import { summariseByBook } from "./multiBookSummary";
 import { groupMonthlyByAddon, monthlyWidths } from "./multiMonthly";
+import { MULTI_PRODUCT_REPORT, MULTI_PRODUCT_TABS, runMultiProductTab } from "./multiProduct";
+import { PARTY_GROWTH_REPORT, PARTY_TABS, runPartyTab } from "./partyGrowth";
 import type { ControlItem, HelpGrid, ReportDefinition, ReportOutput, ReportSelection } from "./types";
 
 /**
@@ -15,7 +19,9 @@ import type { ControlItem, HelpGrid, ReportDefinition, ReportOutput, ReportSelec
 
 export const MULTI_REPORT = "REPORT_MULTI_ACCOUNTWISE";
 
-type Tab = Readonly<{
+export type Tab = Readonly<{
+  /** The first combo's value the tab runs with (the product tabs: Stock's LEDGER, Functional's PRODUCT). */
+  firstCombo?: string;
   key: string;
   label: string;
   reportName: string;
@@ -33,13 +39,15 @@ type Tab = Readonly<{
   bookSummary?: boolean;
 }>;
 
-/** The seven tabs, in the order the screen offers them. */
+/** The tabs, in the order the screen offers them. */
 export const MULTI_TABS: readonly Tab[] = [
   { key: "daybook", label: "Day Book", reportName: "REPORT_DAYBOOK", format: null },
   { key: "register", label: "Register", reportName: "REPORT_REGISTER", format: null, viaSchedule: true },
   { key: "ledger", label: "Ledger", reportName: "REPORT_LEDGER", format: null, groupsAfter: ["Account"] },
   { key: "age", label: "Age O/S", reportName: "REPORT_OUTSTANDING_AGEWISE", format: null, asOn: true, groupsAfter: ["Account"], viaSchedule: true },
   { key: "clearance", label: "O/S Clearance", reportName: "REPORT_OUTSTANDING_CLEARANCE", format: null, asOn: true, groupsAfter: ["Account"], viaSchedule: true },
+  // Its own query (multiFunctional.ts), not a run of the report named here.
+  { key: "functional", label: "Functional", reportName: "REPORT_NON_FUNCTION", format: null },
   { key: "book", label: "Book Summary", reportName: "REPORT_LEDGER", format: null, groupsAfter: ["Account"], bookSummary: true },
   { key: "monthly", label: "Monthly Balance", reportName: "REPORT_TRIAL_BALANCE", format: "Month", viaAccounts: true },
 ];
@@ -105,6 +113,7 @@ export async function runMultiTab(loader: Loader, tabKey: string, subject: Multi
   const tab = MULTI_TABS.find((entry) => entry.key === tabKey);
   if (!tab) throw new Error(`Unknown tab ${tabKey}`);
   if (subject.keys.length === 0) throw new Error("Choose at least one party or addon value");
+  if (tab.key === "functional") return functionalAccounts(loader, await functionalCodes(loader, subject), from, upto, await addonColumn(loader, subject));
   // The Day Book (every cash / bank book) and the Register (every invoice book) are those programs' own ALL BOOKS choice.
   if ((tab.key === "daybook" || tab.key === "register") && firstChoice === "") firstChoice = ALL_BOOKS;
   // A Book selection (SALE ...) for the Register, which has no Book group: every party, in every register book of the chosen book types (SALE and SALE - Direct).
@@ -125,6 +134,25 @@ export async function runMultiTab(loader: Loader, tabKey: string, subject: Multi
     return monthlyWidths(groups ? await groupMonthlyByAddon(loader, output, subject.group, groups) : output);
   }
   return output;
+}
+
+/** The accounts of the Functional tab's subject: the ticked ones, those under the schedules or addon values, or those of the ticked books. */
+async function functionalCodes(loader: Loader, subject: MultiSubject): Promise<number[]> {
+  if (same(subject.group, "Book")) {
+    const books = subject.keys.map(Number).filter((key) => Number.isFinite(key));
+    const rows = (await loader.readTable(`SELECT code FROM |sys.db|account WHERE book = ANY($1::int[]) AND a_pos <> 'D'`, [books])) ?? [];
+    return rows.map((row) => Number((row as Record<string, unknown>).code));
+  }
+  const accounts = same(subject.group, "Account") ? subject : await accountsOf(loader, subject);
+  return accounts.keys.map(Number).filter((key) => Number.isFinite(key));
+}
+
+/** The Functional tab's last column for an addon subject: each party's value among the ticked ones. */
+async function addonColumn(loader: Loader, subject: MultiSubject): Promise<AddonColumn | undefined> {
+  if (["Account", "Book", "Schedule"].some((group) => same(subject.group, group)) || !(await isAddon(loader, subject.group))) return undefined;
+  const values = new Map<number, string>();
+  for (const group of await addonGroups(loader, subject)) for (const code of group.codes) values.set(code, group.name);
+  return { caption: subject.group, values };
 }
 
 /** Each ticked value of an addon subject with the parties that carry it. */
@@ -182,19 +210,25 @@ async function accountsOf(loader: Loader, subject: MultiSubject): Promise<MultiS
   return { group: "Account", keys: codes };
 }
 
+/** The multi screens of the report program (each a definition of its own in the setup tables). */
+export const isMultiReport = (name: string) => name === MULTI_REPORT || name === MULTI_PRODUCT_REPORT || name === PARTY_GROWTH_REPORT;
+
 /** The tab a Filter-list item of the first screen stands for. */
-export const multiTabOf = (text: string) => MULTI_TABS.find((tab) => same(tab.label, text));
+export const multiTabOf = (text: string) => [...MULTI_TABS, ...MULTI_PRODUCT_TABS, ...PARTY_TABS].find((tab) => same(tab.label, text));
 
 /** Runs one tab from the first screen's own selection (its single ticked Group item and the grid ticks, the dates, Run Date Require). */
-export async function runMultiFromSelection(loader: Loader, tabText: string, shortName: string, selection: ReportSelection): Promise<ReportOutput> {
+export async function runMultiFromSelection(loader: Loader, reportName: string, tabText: string, shortName: string, selection: ReportSelection): Promise<ReportOutput> {
   const tab = multiTabOf(tabText);
   if (!tab) throw new Error(`Unknown report ${tabText}`);
-  const def = await loadReport(loader, MULTI_REPORT, shortName);
+  const def = await loadReport(loader, reportName, shortName);
+  const product = reportName === MULTI_PRODUCT_REPORT;
   const items = def.controls.find((control) => control.name === "lbchk_Group")?.items ?? [];
   const item = items.find((entry) => selection.groups.includes(`${entry.controlValKey}|${entry.value}`));
-  if (!item) throw new Error("Tick one of Account, Book, Schedule or an addon in the Group list");
+  if (!item) throw new Error(product ? "Tick Product or an addon in the Group list" : "Tick one of Account, Book, Schedule or an addon in the Group list");
   const keys = selection.ticks[item.showControls] ?? [];
   if (keys.length === 0) throw new Error(`Tick at least one ${item.text} in the grid`);
+  if (product) return runMultiProductTab(loader, tab, { group: item.text, keys }, selection.from, selection.upto, selection.checks);
+  if (reportName === PARTY_GROWTH_REPORT) return runPartyTab(loader, tab.key, await functionalCodes(loader, { group: item.text, keys }), selection.from, selection.upto, selection.checks);
   return runMultiTab(loader, tab.key, { group: item.text, keys }, selection.from, selection.upto, "", selection.checks);
 }
 

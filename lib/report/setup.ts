@@ -488,7 +488,7 @@ export async function loadReport(loader: Loader, reportName: string, menuShortNa
     oneGroupRequired: flag(properties, "one_grp_sud_selected"),
     subtotals: flag(properties, "subtotal_req"),
     rights: await reportRights(loader, menuShortName),
-    ported: PORTED_REPORTS.has(reportKey) || reportName === "REPORT_MULTI_ACCOUNTWISE",
+    ported: PORTED_REPORTS.has(reportKey) || reportName === "REPORT_MULTI_ACCOUNTWISE" || reportName === "REPORT_MULTI_PRODUCTWISE" || reportName === "REPORT_MULTI_PARTYGROWTH",
     licence: session.licence,
     unsupported,
     lostFocusControl: text(properties, "fc_lostfocus_qry") !== "" && controls.some((control) => (control.type === "C" || control.type === "L") && control.name === text(properties, "lostfocus_qry_control")) ? text(properties, "lostfocus_qry_control") : "",

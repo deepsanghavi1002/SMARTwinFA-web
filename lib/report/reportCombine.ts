@@ -13,6 +13,7 @@ import { ALL_BOOKS } from "./allBooks";
 import { DAYBOOK_REPORT_KEY, runDayBookAllBooks } from "./dayBook";
 import { REGISTER_REPORT_KEY, runRegisterAllBooks } from "./register";
 import { LEDGER_REPORT_KEY, addClearanceBookColumns, addEntryBookColumn, addLedgerBookColumn } from "./ledger";
+import { addPendingOrders, addStockClearanceBooks, addStockLedgerBook, captionPendingOrders } from "./multiStock";
 import { readReportProperties } from "./setup";
 import type { ReportOutput, ReportSelection } from "./types";
 
@@ -38,7 +39,12 @@ export async function runReport(loader: Loader, reportName: string, selection: R
   const table = await reportTable(loader, plan);
   await applyTreeLevels(loader, plan, table);
   await applyProductFamily(loader, plan, table);
+  const stockOrders = selection.multi === true && Number(plan.properties.report_key) === 29;
+  if (stockOrders) await addPendingOrders(loader, plan, table);
   const output = await buildOutput(loader, plan, table, started);
+  if (stockOrders) return captionPendingOrders(output);
+  if (selection.multi && Number(plan.properties.report_key) === 17) return addStockLedgerBook(loader, output);
+  if (selection.multi && Number(plan.properties.report_key) === 124) return addStockClearanceBooks(loader, output);
   if (selection.multi && Number(plan.properties.report_key) === LEDGER_REPORT_KEY && !selection.choices.lBox_Formating) return addLedgerBookColumn(loader, output);
   if (selection.multi && Number(plan.properties.report_key) === 5) return addEntryBookColumn(loader, output);
   if (selection.multi && Number(plan.properties.report_key) === 21) return addClearanceBookColumns(loader, output);

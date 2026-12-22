@@ -123,7 +123,7 @@ export function columnLetters(index: number): string {
 
 const NO_ROWS: ReadonlySet<number> = new Set();
 
-export function OutputGrid({ output: base, fallbackTitle, companyName, userName, rights, busy, onRefresh, onQuit, loadLog, loadZoom, generateEinvoice, loadGroup, loadCompare, loadDetails, comparePeriod, yearStart, yearEnd, onStatus, onInfo, initialGroupBy, onGroupBy, initialPivot, initialSumif }: {
+export function OutputGrid({ output: base, fallbackTitle, companyName, userName, rights, busy, onRefresh, onQuit, loadLog, loadZoom, generateEinvoice, loadGroup, loadCompare, loadDetails, comparePeriod, yearStart, yearEnd, onStatus, onInfo, initialGroupBy, onGroupBy, initialPivot, initialSumif, initialAsk, onAsk, askReserved }: {
   output: ReportOutput;
   fallbackTitle: string;
   companyName: string;
@@ -149,6 +149,11 @@ export function OutputGrid({ output: base, fallbackTitle, companyName, userName,
   onStatus: (status: OutputStatus) => void;
   /** What the status line shows for the grid: its rows, and the selected cells' total. */
   onInfo: (rows: string, totals: string) => void;
+  /** A sentence the ask bar runs by itself when the grid opens, and each one run or cleared there (the multi reports share it across tabs). */
+  initialAsk?: string;
+  onAsk?: (sentence: string) => void;
+  /** The multi reports: the ask bar's reserved word for the party or product. */
+  askReserved?: "account" | "product";
   /** Group By to start with (a saved view), and told whenever it changes (to save it with a view). */
   initialGroupBy?: readonly GroupSpec[];
   /** A pivot asked for in words (Ask AI): set up on the first output that has the columns it names. */
@@ -337,7 +342,9 @@ export function OutputGrid({ output: base, fallbackTitle, companyName, userName,
   const setDeleted = (rows: ReadonlySet<number>) => setHiding({ forOutput: output, rows });
   /** The ask bar: the rows of the ledgers a typed sentence took off (their index in output.rows), kept with the report it was asked of. */
   const [asked, setAsked] = useState<{ forOutput: ReportOutput; hide: ReadonlySet<number>; text: string } | null>(null);
-  const [askText, setAskText] = useState("");
+  const [askText, setAskText] = useState(initialAsk ?? "");
+  /** The sentence still to be run on opening (initialAsk). */
+  const [autoAsk, setAutoAsk] = useState(initialAsk?.trim() ?? "");
   /** A summary by period asked for in the bar: once its Group By is applied, the tree closes every group to its line (one line to a month). */
   const collapseAfterGroup = useRef(false);
   const askHide = asked?.forOutput === output ? asked.hide : NO_ROWS;
@@ -938,10 +945,21 @@ export function OutputGrid({ output: base, fallbackTitle, companyName, userName,
     collapseAfterGroup.current = true;
     onStatus({ hotKeys: GRID_KEYS, message: `Group By : ${specCaption(spec, served.columns)}` });
   };
+  const askRows = (plan: Parameters<typeof askHideRows>[1]) => {
+    const tickKeys = Object.keys(output.headingCaptions);
+    return askHideRows(output, plan, { isHeading: (row) => structural(row) && row.rowType !== "GAP", headingLevel: (row) => headingLevelOf(row.rowType, output.headingLevels, tickKeys), groupStart, closedLines: tree ? closed : NO_ROWS, reserved: askReserved });
+  };
+  // The sentence carried over from another tab runs as the grid opens, without messages: where this report cannot read it (no such column), it stays in the box unapplied.
+  if (autoAsk !== "") {
+    setAutoAsk("");
+    const plan = parsePeriodAsk(autoAsk) ? null : parseAskPlan(autoAsk);
+    const result = plan !== null && !("error" in plan) ? askRows(plan) : null;
+    if (result && !("problem" in result)) setAsked({ forOutput: output, hide: result.hide, text: result.text });
+  }
   /** The ask bar: the sentence is read into a condition, the ledgers that do not fit come off the report on screen, and the totals are worked out again. */
   const runAsk = async () => {
     const sentence = askText.trim();
-    if (sentence === "") { if (asked) clearAsk(); return; }
+    if (sentence === "") { onAsk?.(""); if (asked) clearAsk(); return; }
     const period = parsePeriodAsk(sentence);
     if (period) { await askPeriod(period); return; }
     const plan = parseAskPlan(sentence);
@@ -950,11 +968,11 @@ export function OutputGrid({ output: base, fallbackTitle, companyName, userName,
       await messageBox.alert(ASK_HELP, "Ask the report", "info");
       return;
     }
-    const tickKeys = Object.keys(output.headingCaptions);
-    const result = askHideRows(output, plan, { isHeading: (row) => structural(row) && row.rowType !== "GAP", headingLevel: (row) => headingLevelOf(row.rowType, output.headingLevels, tickKeys), groupStart, closedLines: tree ? closed : NO_ROWS });
+    const result = askRows(plan);
     if ("problem" in result) { await messageBox.alert(result.problem, "Ask the report", "info"); return; }
     // What the export says is the question written out in full (every column by its whole heading, the words spelt right), not the letters typed.
     setAsked({ forOutput: output, hide: result.hide, text: result.text });
+    onAsk?.(sentence);
     setCursor({ row: 0, col: at.col });
     setSelEnd(null);
     onStatus({ hotKeys: tree ? TREE_KEYS : GRID_KEYS, message: `${result.text} · ${result.kept} of ${result.total} ${result.unit} shown` });
@@ -1485,7 +1503,7 @@ export function OutputGrid({ output: base, fallbackTitle, companyName, userName,
                   aria-label="Ask the report"
                   title={"Name a column in single quotes (its first letters, at least 4 if the heading is longer), then a condition in English; a comma means and.\n'date' between may and jun2026 · 'debit' greater than 10000 · 'parti' contains 'sale'\n'parti -closing bal' is zero (each party's closing balance) · '* creditor' (first group) · '** alfa' (second group)\n'parti -#open' is less than zero (# = the ledger's opening balance decides; its whole ledger is shown)\nmonthly summary · weekly · daily · 15 days · quarterly · half yearly · yearly (the Group By button's own; 'no summary' goes back)\nOnly the report on screen is filtered; the totals are worked out again."}
                 />
-                {askHide.size > 0 && <button type="button" className="rp-ask-clear" onClick={clearAsk} title="Show the whole report again" aria-label="Show the whole report again">✕</button>}
+                {askHide.size > 0 && <button type="button" className="rp-ask-clear" onClick={() => { onAsk?.(""); clearAsk(); }} title="Show the whole report again" aria-label="Show the whole report again">✕</button>}
               </form>
             )}
             {onMasterColumn && <button type="button" className="mp-help-f1" onClick={() => void showMasterDetails()} title="F1 opens the whole master record of the account or item in this cell"><b>F1</b> Master details</button>}
